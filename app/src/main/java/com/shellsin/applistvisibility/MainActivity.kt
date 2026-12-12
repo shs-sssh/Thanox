@@ -1,6 +1,9 @@
 package com.shellsin.applistvisibility
 
 import android.content.pm.ApplicationInfo
+import android.os.Looper
+import android.os.Handler
+import android.content.ContentObserver
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -28,6 +31,9 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.onDispose
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -39,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class InstalledApp(
@@ -88,15 +95,17 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
         }.onFailure { message = "保存失败：${it.message}" }
     }
 
-    LaunchedEffect(Unit) {
+    var snapshotStatus by remember { mutableStateOf(InstalledAppsSnapshotStatus()) }
+    val scope = rememberCoroutineScope()
+    suspend fun refreshInstalledApps() {
         runCatching {
-            val snapshot = withContext(Dispatchers.IO) { ConfigStore.installedApps(context) }
-            val installed = if (snapshot.isNotEmpty()) {
-                snapshot.map { InstalledApp(it.packageName, it.label, it.system, it.uid, it.userId) }
-            } else {
-                message = "system_server 多用户应用快照暂不可用，已先显示本空间应用；Hook 就绪后重新进入可加载其他用户空间。"
-                @Suppress("DEPRECATION")
-                withContext(Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
+                val snapshot = ConfigStore.installedApps(context)
+                val status = ConfigStore.installedAppsStatus(context)
+                val installed = if (snapshot.isNotEmpty()) {
+                    snapshot.map { InstalledApp(it.packageName, it.label, it.system, it.uid, it.userId) }
+                } else {
+                    @Suppress("DEPRECATION")
                     context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA).map {
                         InstalledApp(
                             it.packageName,
@@ -106,10 +115,29 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                         )
                     }
                 }
+                Triple(installed, status, snapshot.isEmpty())
             }
+        }.onSuccess { (installed, status, usedFallback) ->
             apps.clear()
             apps.addAll(installed.distinctBy { it.key }.sortedWith(compareBy({ it.userId }, { it.label.lowercase() })))
+            snapshotStatus = status
+            if (usedFallback) {
+                message = "多用户应用快照暂不可用，当前先显示本空间应用；system_server 更新快照后页面会自动刷新。"
+            } else if (message.startsWith("多用户应用快照")) {
+                message = ""
+            }
         }.onFailure { message = "读取应用列表失败：${it.message}" }
+    }
+
+    LaunchedEffect(context) { refreshInstalledApps() }
+    DisposableEffect(context, scope) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                scope.launch { refreshInstalledApps() }
+            }
+        }
+        context.contentResolver.registerContentObserver(ConfigStore.CONFIG_URI, true, observer)
+        onDispose { context.contentResolver.unregisterContentObserver(observer) }
     }
 
     Scaffold { padding ->
@@ -123,7 +151,15 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
             }
             Text(if (ConfigStore.isHookActive(context)) "system_server Hook：运行中（心跳正常）" else "system_server Hook：未运行或状态已过期")
             Text(ConfigStore.hookStatusMessage(context), style = MaterialTheme.typography.bodySmall)
-            Text("累计过滤：${ConfigStore.filterCount(context)} 次", style = MaterialTheme.typography.bodySmall)
+            Text(
+                when {
+                    snapshotStatus.userIds.isEmpty() -> "用户空间枚举：尚未获得 system_server 快照"
+                    snapshotStatus.failedUserIds.isEmpty() -> "已枚举用户空间：${snapshotStatus.userIds.joinToString()}"
+                    else -> "已枚举用户空间：${snapshotStatus.userIds.joinToString()} · 读取失败：${snapshotStatus.failedUserIds.joinToString()}"
+                },
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text("应用快照：${apps.size} 个应用 · 累计过滤：${ConfigStore.filterCount(context)} 次", style = MaterialTheme.typography.bodySmall)
 
             TabRow(selectedTabIndex = page.ordinal) {
                 Page.entries.forEach { item ->
