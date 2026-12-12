@@ -20,9 +20,7 @@ class VisibilityModule : XposedModule() {
             val config = ThanoxFeatureConfigCodec.decode(json)
             val userId = android.os.Process.myUid() / 100_000
             val packageKey = "$userId:$pkg"
-            if (config.sensorOffEnabled &&
-                (packageKey in config.sensorModes || pkg in config.sensorModes) ||
-                config.privacyEnabled &&
+            if (config.privacyEnabled &&
                 (packageKey in config.identityProfileByPackage || pkg in config.identityProfileByPackage)
             ) {
                 AppProcessHooks(this, pkg, config).install(param.defaultClassLoader)
