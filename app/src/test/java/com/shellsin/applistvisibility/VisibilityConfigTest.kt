@@ -46,4 +46,35 @@ class VisibilityConfigTest {
         assertFalse(VisibilityConfigCodec.shouldHide(config, "caller.app", "android", setOf("android")))
     }
 
+    @Test fun visibilityRulesAreIsolatedByCallerAndTargetUser() {
+        val config = VisibilityConfig(
+            templates = mapOf(
+                "blocked" to VisibilityTemplate(appList = setOf("13:secret.app"))
+            ),
+            scope = mapOf("10:caller.app" to AppRule(applyTemplates = setOf("blocked")))
+        )
+        assertTrue(VisibilityConfigCodec.shouldHide(
+            config, "caller.app", "secret.app", emptySet(), callerUserId = 10, targetUserId = 13
+        ))
+        assertFalse(VisibilityConfigCodec.shouldHide(
+            config, "caller.app", "secret.app", emptySet(), callerUserId = 0, targetUserId = 13
+        ))
+        assertFalse(VisibilityConfigCodec.shouldHide(
+            config, "caller.app", "secret.app", emptySet(), callerUserId = 10, targetUserId = 0
+        ))
+    }
+
+    @Test fun legacyVisibilityPackageNamesMigrateToUserZero() {
+        val legacy = VisibilityConfig(
+            templates = mapOf("blocked" to VisibilityTemplate(appList = setOf("secret.app"))),
+            scope = mapOf("caller.app" to AppRule(applyTemplates = setOf("blocked")))
+        )
+        val decoded = VisibilityConfigCodec.decode(VisibilityConfigCodec.encode(legacy))
+        assertTrue(VisibilityConfigCodec.shouldHide(
+            decoded, "caller.app", "secret.app", emptySet(), callerUserId = 0, targetUserId = 0
+        ))
+    }
+
+
+
 }
