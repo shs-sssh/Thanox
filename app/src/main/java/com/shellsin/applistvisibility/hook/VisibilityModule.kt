@@ -38,6 +38,11 @@ class VisibilityModule : XposedModule() {
     }
 
     override fun onSystemServerStarting(param: SystemServerStartingParam) {
+        // This callback replaces the first package-load phase for system_server.
+        // Initialize the compatibility adapter here as well so startup does not
+        // depend on callback ordering.
+        systemServerProcess = true
+        XposedRuntime.init(LibXposed102Adapter(this), true)
         log(Log.INFO, TAG, "system_server starting; API=$apiVersion")
         runCatching { SystemServerHook(this).start(param.classLoader) }
             .onFailure { log(Log.ERROR, TAG, "Unable to initialize system_server hooks", it) }
