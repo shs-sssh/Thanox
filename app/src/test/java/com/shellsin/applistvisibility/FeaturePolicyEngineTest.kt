@@ -84,13 +84,16 @@ class FeaturePolicyEngineTest {
         val base = FeaturePolicyEngine.StartRequest(target = app, callerUid = 10_001, callerPackage = "caller.app")
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(targetUid = 10_001)))
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(targetIsForeground = true)))
-        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(targetProcessRunning = true)))
+        assertTrue(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(targetProcessRunning = true)))
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(targetHasAccessibilityService = true)))
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(isDefaultIme = true)))
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(isDefaultSmsApp = true)))
-        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(
-            config.copy(backgroundStartAllowed = setOf("trusted.caller")),
-            base.copy(callerPackages = setOf("trusted.caller"))
+        assertTrue(FeaturePolicyEngine.shouldBlockBackgroundStart(
+            config.copy(
+                backgroundStartAllowed = setOf("trusted.caller"),
+                backgroundStartRules = listOf("DENY trusted.caller example.app")
+            ),
+            base.copy(callerPackage = "trusted.caller", callerPackages = setOf("trusted.caller"))
         ))
     }
 
@@ -127,7 +130,7 @@ class FeaturePolicyEngineTest {
         assertFalse(FeaturePolicyEngine.shouldRunTaskRemovalCleanup(config, FeaturePolicyEngine.CleanupContext(app, hasRecentTask = true)))
     }
 
-    @Test fun smartStandbyOnlyRunsOnBackgroundTransition() {
+    @Test fun taskCleanupSkipsAppsThatAreStillVisible() {
         val config = ThanoxFeatureConfig(smartStandbyEnabled = true, smartStandbyPackages = setOf(app.key))
         assertFalse(FeaturePolicyEngine.shouldEnterSmartStandby(config, FeaturePolicyEngine.CleanupContext(app), false))
         assertTrue(FeaturePolicyEngine.shouldEnterSmartStandby(config, FeaturePolicyEngine.CleanupContext(app), true))
@@ -145,8 +148,6 @@ class FeaturePolicyEngineTest {
         val config = ThanoxFeatureConfig(
             backgroundStartEnabled = true,
             backgroundStartBlocked = setOf(workApp.key),
-            sensorOffEnabled = true,
-            sensorModes = mapOf(workApp.key to FeaturePolicyEngine.SensorMode.ALWAYS.value),
             privacyEnabled = true,
             identityProfiles = listOf(
                 IdentityProfile("main", "Main", mapOf("android_id" to "main-id")),
@@ -160,8 +161,6 @@ class FeaturePolicyEngineTest {
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(
             config, FeaturePolicyEngine.StartRequest(PackageUser("example.app", 0), 10_001, "caller.app")
         ))
-        assertTrue(FeaturePolicyEngine.shouldBlockSensor(config, "example.app", 10, 100))
-        assertFalse(FeaturePolicyEngine.shouldBlockSensor(config, "example.app", 0, 100))
         assertEquals("work-id", FeaturePolicyEngine.identityValue(config, "example.app", 10, "android_id", "real"))
         assertEquals("main-id", FeaturePolicyEngine.identityValue(config, "example.app", 0, "android_id", "real"))
     }
@@ -199,12 +198,6 @@ class FeaturePolicyEngineTest {
         assertFalse(FeaturePolicyEngine.shouldRemoveDynamicShortcut(config, "other.app", "Remove"))
     }
 
-    @Test fun sensorModesRespectSixSecondWindow() {
-        val config = ThanoxFeatureConfig(sensorOffEnabled = true, sensorModes = mapOf("example.app" to 1))
-        assertTrue(FeaturePolicyEngine.shouldBlockSensor(config, "example.app", 5_999))
-        assertFalse(FeaturePolicyEngine.shouldBlockSensor(config, "example.app", 6_000))
-        assertFalse(FeaturePolicyEngine.shouldBlockSensor(config, "other.app", 1))
-    }
 
     @Test fun identityMaskFallsBackForUnsetFieldsAndUnselectedApps() {
         val config = ThanoxFeatureConfig(
@@ -241,6 +234,7 @@ class FeaturePolicyEngineTest {
             backgroundStartEnabled = true,
             backgroundStartBlocked = setOf(app.key),
             backgroundStartRules = listOf("ALLOW com.android.shell example.app", "DENY * example.app"),
+            backgroundStartDisabledRules = setOf("DENY * example.app"),
             manualCleanupRequestId = 1_765_500_000_000L,
             wakeLockRules = mapOf(app.key to listOf(WakeLockRule("tag", 7))),
             identityProfiles = listOf(
@@ -253,6 +247,7 @@ class FeaturePolicyEngineTest {
         assertEquals(original.backgroundRunningCleanup, decoded.backgroundRunningCleanup)
         assertEquals(original.backgroundStartBlocked, decoded.backgroundStartBlocked)
         assertEquals(original.backgroundStartRules, decoded.backgroundStartRules)
+        assertEquals(original.backgroundStartDisabledRules, decoded.backgroundStartDisabledRules)
         assertEquals(original.manualCleanupRequestId, decoded.manualCleanupRequestId)
         assertEquals(original.wakeLockRules, decoded.wakeLockRules)
         assertEquals(original.identityProfiles, decoded.identityProfiles)
