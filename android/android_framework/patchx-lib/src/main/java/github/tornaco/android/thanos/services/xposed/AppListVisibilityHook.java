@@ -42,7 +42,7 @@ final class AppListVisibilityHook {
     private static final String HOOK_STATUS_KEY = "thanox.app_list_visibility.hook_status";
     private static final String LOG_KEY = "thanox.app_list_visibility.logs";
     private static final int SYSTEM_UID = 1000;
-    private static final int MAX_LOG_CHARS = 512 * 1024;
+    private static final int DEFAULT_MAX_LOG_KB = 512;
 
     private static final Set<String> PROTECTED_PACKAGES = Set.of(
             "android",
@@ -83,7 +83,8 @@ final class AppListVisibilityHook {
         FILTER_COUNT.set(prefs.getInt(FILTER_COUNT_KEY, 0));
         loadSystemApps(context);
 
-        ClassLoader loader = ClassLoader.getSystemClassLoader();
+        ClassLoader loader = Thread.currentThread().getContextClassLoader();
+        if (loader == null) loader = ClassLoader.getSystemClassLoader();
         Method shouldFilter = findShouldFilterMethod(loader);
         XposedRuntime.current().hookBefore(
                 shouldFilter,
@@ -332,6 +333,9 @@ final class AppListVisibilityHook {
     }
 
     private static final class RuleConfig {
+        boolean detailLog;
+        int maxLogSize = DEFAULT_MAX_LOG_KB;
+        boolean forceMountData = true;
         final Map<String, AppRule> scope = new HashMap<>();
         final Map<String, AppTemplate> templates = new HashMap<>();
 
@@ -340,6 +344,9 @@ final class AppListVisibilityHook {
             if (raw == null || raw.trim().isEmpty()) return result;
             try {
                 JSONObject root = new JSONObject(raw);
+                result.detailLog = root.optBoolean("detailLog", false);
+                result.maxLogSize = Math.max(DEFAULT_MAX_LOG_KB, Math.min(4096, root.optInt("maxLogSize", DEFAULT_MAX_LOG_KB)));
+                result.forceMountData = root.optBoolean("forceMountData", true);
                 JSONObject templateObject = root.optJSONObject("templates");
                 if (templateObject != null) {
                     Iterator<String> names = templateObject.keys();
