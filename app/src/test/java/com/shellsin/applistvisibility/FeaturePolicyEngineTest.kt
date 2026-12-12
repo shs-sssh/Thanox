@@ -64,6 +64,9 @@ class FeaturePolicyEngineTest {
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
             config.copy(backgroundStartBlocked = emptySet()), app, true, false
         ))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
+            config.copy(backgroundStartRules = listOf("ALLOW trusted.caller example.app")), app, true, false
+        ))
     }
 
     @Test fun backgroundStartDefaultsToAllowAndUsesTargetBlockList() {
@@ -103,6 +106,13 @@ class FeaturePolicyEngineTest {
         assertTrue(FeaturePolicyEngine.shouldBlockBackgroundStart(deny, base))
         val allow = deny.copy(backgroundStartRules = listOf("ALLOW caller.app example.app"))
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(allow, base))
+        val allowOverridesPackageBlock = deny.copy(
+            backgroundStartBlocked = setOf(app.key),
+            backgroundStartRules = listOf("ALLOW caller.app example.app")
+        )
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(allowOverridesPackageBlock, base))
+        val disabledDeny = deny.copy(backgroundStartDisabledRules = setOf("DENY caller.app example.app"))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(disabledDeny, base))
         val shellDeny = deny.copy(backgroundStartRules = listOf("DENY SHELL example.app"))
         assertTrue(FeaturePolicyEngine.shouldBlockBackgroundStart(
             shellDeny, base.copy(callerUid = 2000, callerPackage = "com.android.shell", callerPackages = setOf("com.android.shell"), isSystemCaller = true)
