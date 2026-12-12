@@ -265,7 +265,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 ?: error("PackageManager.getInstalledApplicationsAsUser unavailable")
 
             val snapshot = JSONArray()
-            var failures = 0
+            val failedUserIds = ArrayList<Int>()
             userIds.forEach { userId ->
                 runCatching {
                     val installed = installedMethod.invoke(pm, PackageManager.GET_META_DATA, userId) as? List<*>
@@ -287,11 +287,15 @@ internal class SystemServerHook(private val module: XposedModule) {
                         )
                     }
                 }.onFailure {
-                    failures++
+                    failedUserIds += userId
                     log(Log.WARN, "Unable to enumerate installed apps for user=$userId: $it")
                 }
             }
-            val extras = android.os.Bundle().apply { putString("json", snapshot.toString()) }
+            val extras = android.os.Bundle().apply {
+                putString("json", snapshot.toString())
+                putIntegerArrayList("userIds", ArrayList(userIds))
+                putIntegerArrayList("failedUserIds", failedUserIds)
+            }
             val result = context.contentResolver.call(
                 ConfigStore.CONFIG_URI, "setInstalledAppsSnapshot", null, extras
             )
@@ -300,7 +304,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             }
             log(
                 Log.INFO,
-                "Published installed-app snapshot: users=$userIds apps=${snapshot.length()} failedUsers=$failures"
+                "Published installed-app snapshot: users=$userIds apps=${snapshot.length()} failedUsers=$failedUserIds"
             )
         }.onFailure { log(Log.WARN, "Unable to publish installed-app snapshot: $it") }
     }
