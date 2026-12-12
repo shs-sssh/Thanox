@@ -90,8 +90,8 @@ class AppListVisibilityActivity : ComponentActivity() {
     private val saveLogs = registerForActivityResult(ActivityResultContracts.CreateDocument("text/x-log")) { uri ->
         if (uri != null) {
             runCatching {
-                val logs = ThanosManager.from(this).prefManager.getString(AppListVisibilityStore.LOG_KEY, "")
-                contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(logs ?: "") }
+                val logs = AppListVisibilityStore.readLogs(this)
+                contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(logs) }
                     ?: error("无法创建日志文件")
             }.onSuccess {
                 Toast.makeText(this, "日志已保存", Toast.LENGTH_SHORT).show()
@@ -218,7 +218,7 @@ private fun AppListVisibilityScreen(
             }
             VisibilityPage.LOGS -> {
                 logs = runCatching {
-                    ThanosManager.from(context).prefManager.getString(AppListVisibilityStore.LOG_KEY, "")
+                    AppListVisibilityStore.readLogs(context)
                 }.getOrDefault("无法读取日志")
             }
             else -> Unit
@@ -357,13 +357,13 @@ private fun AppListVisibilityScreen(
                     onReverseChange = { reverseLogs = it },
                     onRefresh = {
                         logs = runCatching {
-                            ThanosManager.from(context).prefManager.getString(AppListVisibilityStore.LOG_KEY, "")
+                            AppListVisibilityStore.readLogs(context)
                         }.getOrDefault("无法读取日志")
                     },
                     onSave = onSaveLogs,
                     onClear = {
                         runCatching {
-                            ThanosManager.from(context).prefManager.putString(AppListVisibilityStore.LOG_KEY, "")
+                            AppListVisibilityStore.clearLogs(context)
                             logs = ""
                         }
                     }
