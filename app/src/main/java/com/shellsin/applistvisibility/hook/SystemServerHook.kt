@@ -1065,8 +1065,10 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .setPriority(XposedInterface.PRIORITY_HIGHEST)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
-                        if (wakeLockHistorySeeded.compareAndSet(false, true)) {
-                            seedExistingWakeLocks(context, chain.thisObject)
+                        if (wakeLockHistorySeeded.compareAndSet(false, true) &&
+                            !seedExistingWakeLocks(context, chain.thisObject)
+                        ) {
+                            wakeLockHistorySeeded.set(false)
                         }
                         val args = chain.args
                         val token = args.firstOrNull() as? IBinder
@@ -1131,9 +1133,9 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.onFailure { log(Log.WARN, "Wake-lock hooks unavailable: $it"); throw it }
     }
 
-    private fun seedExistingWakeLocks(context: Context, service: Any?) {
-        runCatching {
-            if (service == null) return@runCatching
+    private fun seedExistingWakeLocks(context: Context, service: Any?): Boolean {
+        return runCatching {
+            if (service == null) return@runCatching false
             val listField = generateSequence(service.javaClass as Class<*>?) { it.superclass }
                 .mapNotNull { type -> runCatching { type.getDeclaredField("mWakeLocks") }.getOrNull() }
                 .firstOrNull() ?: error("PowerManagerService.mWakeLocks not found")
@@ -1161,7 +1163,9 @@ internal class SystemServerHook(private val module: XposedModule) {
                 }
             }
             log(Log.INFO, "Seeded $count existing wake locks from PowerManagerService")
+            true
         }.onFailure { log(Log.WARN, "Unable to seed existing wake locks: $it") }
+            .getOrDefault(false)
     }
 
     private fun isWakeLockRegistered(service: Any?, token: IBinder): Boolean = runCatching {
