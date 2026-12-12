@@ -648,7 +648,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         try {
                             val args = chain.args
                             val intent = args.firstOrNull { it is android.content.Intent } as? android.content.Intent
-                            val callerUid = args.getOrNull(1) as? Int
+                            val callerUid = args.getOrNull(if (method.name == "checkService") 2 else 1) as? Int
                             val resolvedApp = args.filterIsInstance<ApplicationInfo>().firstOrNull()
                             val receiverUid = when (method.name) {
                                 "checkBroadcast" -> args.getOrNull(4) as? Int
