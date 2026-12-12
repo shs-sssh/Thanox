@@ -1238,6 +1238,24 @@ internal class SystemServerHook(private val module: XposedModule) {
             if (acquireMethods.isEmpty()) error("PowerManagerService.acquireWakeLockInternal not found")
             if (releaseMethods.isEmpty()) error("PowerManagerService.releaseWakeLockInternal not found; held-state tracking cannot work")
 
+            val readyMethods = service.declaredMethods.filter {
+                it.name == "systemReady" && it.returnType == Void.TYPE
+            }
+            readyMethods.forEach { method ->
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        if (wakeLockHistorySeeded.compareAndSet(false, true) &&
+                            !seedExistingWakeLocks(context, chain.thisObject)
+                        ) {
+                            wakeLockHistorySeeded.set(false)
+                        }
+                        result
+                    }
+            }
+
             acquireMethods.forEach { method ->
                 method.isAccessible = true
                 module.hook(method)
