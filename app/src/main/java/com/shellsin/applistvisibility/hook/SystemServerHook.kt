@@ -355,12 +355,13 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
         val methods = firewall.declaredMethods.filter { method ->
             ((method.name == "checkBroadcast" && method.parameterTypes.size >= 5) ||
-                (method.name == "checkStartActivity" && method.parameterTypes.size >= 2)) &&
+                (method.name == "checkStartActivity" && method.parameterTypes.size >= 2) ||
+                (method.name == "checkService" && method.parameterTypes.size >= 6)) &&
                 method.returnType == Boolean::class.javaPrimitiveType
         }
         val hookedNames = methods.map { it.name }.toSet()
-        if (!hookedNames.containsAll(setOf("checkBroadcast", "checkStartActivity"))) {
-            error("IntentFirewall requires both checkBroadcast and checkStartActivity; found=$hookedNames")
+        if (!hookedNames.containsAll(setOf("checkBroadcast", "checkStartActivity", "checkService"))) {
+            error("IntentFirewall requires checkBroadcast, checkStartActivity and checkService; found=$hookedNames")
         }
         methods.forEach { method ->
             runCatching {
@@ -373,7 +374,13 @@ internal class SystemServerHook(private val module: XposedModule) {
                             val args = chain.args
                             val intent = args.firstOrNull { it is android.content.Intent } as? android.content.Intent
                             val callerUid = args.getOrNull(1) as? Int
-                            val receiverUid = if (method.name == "checkBroadcast") args.getOrNull(4) as? Int else null
+                            val resolvedApp = args.filterIsInstance<ApplicationInfo>().firstOrNull()
+                            val receiverUid = when (method.name) {
+                                "checkBroadcast" -> args.getOrNull(4) as? Int
+                                "checkStartActivity", "checkService" -> resolvedApp?.uid
+                                else -> null
+                            }
+                            val resolvedComponent = args.filterIsInstance<android.content.ComponentName>().firstOrNull()
                             val cfg = currentFeatureConfig(context)
                             if (!cfg.backgroundStartEnabled || intent == null || callerUid == null ||
                                 (callerUid < 10_000 && callerUid != 0 && callerUid != 2000) ||
@@ -387,8 +394,9 @@ internal class SystemServerHook(private val module: XposedModule) {
                                 } else null
                                 val targetPackages = if (receiverUid != null) {
                                     context.packageManager.getPackagesForUid(receiverUid)?.toList().orEmpty()
+                                        .ifEmpty { listOfNotNull(resolvedComponent?.packageName) }
                                 } else {
-                                    listOfNotNull(intent.component?.packageName ?: intent.getPackage() ?: resolvedActivity?.packageName)
+                                    listOfNotNull(resolvedComponent?.packageName ?: intent.component?.packageName ?: intent.getPackage() ?: resolvedActivity?.packageName)
                                 }
                                 val targetUid = receiverUid ?: resolvedActivity?.applicationInfo?.uid
                                 val userId = targetUid?.let(::userIdFromUid) ?: userIdFromUid(callerUid)
