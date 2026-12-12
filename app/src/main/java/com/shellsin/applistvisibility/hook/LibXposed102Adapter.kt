@@ -63,7 +63,7 @@ internal class LibXposed102Adapter(
                         throw param.throwable
                             ?: IllegalStateException("Thanox before-hook supplied a null throwable")
                     }
-                    if (param.isSkipOriginal) param.result else chain.proceed()
+                    if (param.isSkipOriginal) param.result else chain.proceed(param.args)
                 } else {
                     var result: Any? = null
                     var throwable: Throwable? = null
