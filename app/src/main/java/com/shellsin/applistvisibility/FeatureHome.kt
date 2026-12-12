@@ -663,12 +663,6 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         return
     }
 
-    val compareApps = apps.filter { it.key in selectedPackages }
-    val compareOptions = compareApps.associateBy {
-        "${it.label}（空间 ${it.userId}） · ${it.packageName}"
-    }
-    val compareApp = compareApps.firstOrNull { it.key == compareAppKey } ?: compareApps.firstOrNull()
-
     val visibleApps = apps.filter { app ->
         // Keep every installed app visible: an empty observation list must not hide
         // the only place where users can inspect diagnostics or add a manual lock rule.
@@ -1805,6 +1799,12 @@ private fun PrivacySettingsScreen(
     var selectedPackages by remember(selectedProfileId, config.identityProfileByPackage) {
         mutableStateOf(config.identityProfileByPackage.filterValues { it == selectedProfileId }.keys)
     }
+
+    val compareApps = apps.filter { it.key in selectedPackages }
+    val compareOptions = compareApps.associateBy {
+        "${it.label}（空间 ${it.userId}） · ${it.packageName}"
+    }
+    val compareApp = compareApps.firstOrNull { it.key == compareAppKey } ?: compareApps.firstOrNull()
 
     val visibleApps = apps.filter { app ->
         (when (appFilter) {
