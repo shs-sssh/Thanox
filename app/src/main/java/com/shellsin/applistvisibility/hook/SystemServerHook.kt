@@ -62,6 +62,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         installWakeLockHook(loader, context)
         installAppOpsHook(loader, context)
         installShortcutHooks(loader, context)
+        installSmartStandbyHook(loader, context)
         installArchivedPackageHook(loader, context)
         installPlatformCompatHook(loader, context)
         registerConfigObserver(context)
@@ -378,6 +379,115 @@ internal class SystemServerHook(private val module: XposedModule) {
 
 
 
+
+
+    private fun installSmartStandbyHook(loader: ClassLoader, context: Context) {
+        runCatching {
+            val activityRecord = loader.loadClass("com.android.server.wm.ActivityRecord")
+            val methods = activityRecord.declaredMethods.filter {
+                it.name == "setState" && it.parameterTypes.size == 2 &&
+                    it.parameterTypes[0].isEnum && it.parameterTypes[1] == String::class.java
+            }
+            if (methods.isEmpty()) error("ActivityRecord.setState(State, String) not found")
+            methods.forEach { method ->
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        val state = chain.args.getOrNull(0)?.toString()
+                        if (state == "STOPPED" || state == "STOPPING") {
+                            val record = chain.thisObject
+                            if (record != null) {
+                                val packageName = activityPackageName(record)
+                                val userId = readIntField(record, "mUserId") ?: 0
+                                if (!packageName.isNullOrBlank()) {
+                                    cleanupHandler.postDelayed({
+                                        runSmartStandby(context, packageName, userId, record)
+                                    }, 1_000L)
+                                }
+                            }
+                        }
+                        result
+                    }
+            }
+            log(Log.INFO, "Smart-standby activity-state hooks installed: ${methods.size}")
+        }.onFailure { log(Log.WARN, "Smart-standby hooks unavailable: $it") }
+    }
+
+    private fun runSmartStandby(context: Context, packageName: String, userId: Int, record: Any) {
+        val cfg = currentFeatureConfig(context)
+        if (!cfg.smartStandbyEnabled ||
+            (packageName !in cfg.smartStandbyPackages && "$userId:$packageName" !in cfg.smartStandbyPackages)
+        ) return
+        runCatching {
+            val visible = readBooleanField(record, "mVisibleRequested")
+                ?: readBooleanField(record, "visibleIgnoringKeyguard")
+                ?: false
+            if (cfg.standbyBypassVisibleWindows && visible) return
+            val notificationPackages = if (cfg.standbyBypassNotifications) {
+                runCatching {
+                    val manager = context.getSystemService(NotificationManager::class.java)
+                        ?: error("NotificationManager unavailable")
+                    manager.activeNotifications.mapTo(hashSetOf()) { it.packageName }
+                }.getOrNull() ?: return
+            } else emptySet()
+            if (packageName in notificationPackages) return
+
+            val activityManager = context.getSystemService(ActivityManager::class.java)
+                ?: error("ActivityManager unavailable")
+            val uid = runCatching {
+                context.packageManager.javaClass.getMethod(
+                    "getPackageUidAsUser", String::class.java, Int::class.javaPrimitiveType
+                ).invoke(context.packageManager, packageName, userId) as Int
+            }.getOrElse { context.packageManager.getPackageUid(packageName, 0) }
+            val process = activityManager.runningAppProcesses.orEmpty().firstOrNull { it.uid == uid }
+            if (cfg.standbyBypassVisibleWindows &&
+                process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE } == true
+            ) return
+
+            if (cfg.standbyStopServices) {
+                @Suppress("DEPRECATION")
+                activityManager.getRunningServices(1000).orEmpty()
+                    .filter { it.service.packageName == packageName && !it.foreground }
+                    .forEach { service ->
+                        context.stopService(Intent().setComponent(service.service))
+                    }
+            }
+            if (cfg.standbyMarkInactive) {
+                runCatching {
+                    val usage = context.getSystemService(android.app.usage.UsageStatsManager::class.java)
+                        ?: error("UsageStatsManager unavailable")
+                    usage.javaClass.getMethod("setAppInactive", String::class.java, Boolean::class.javaPrimitiveType)
+                        .invoke(usage, packageName, true)
+                }.onFailure { log(Log.WARN, "Unable to mark $packageName inactive: $it") }
+            }
+            if (cfg.standbyUnbindServices) {
+                log(Log.WARN, "Service unbind is configured for $packageName but no safe public system API exists; skipped")
+            }
+            log(Log.INFO, "Smart standby applied to $packageName user=$userId")
+        }.onFailure { log(Log.WARN, "Smart standby failed safely for $packageName: $it") }
+    }
+
+    private fun activityPackageName(record: Any): String? = runCatching {
+        val info = generateSequence(record.javaClass as Class<*>?) { it.superclass }
+            .mapNotNull { type -> runCatching { type.getDeclaredField("info") }.getOrNull() }
+            .firstOrNull()?.apply { isAccessible = true }?.get(record)
+        val appInfo = info?.javaClass?.getField("applicationInfo")?.get(info)
+        appInfo?.javaClass?.getField("packageName")?.get(appInfo) as? String
+    }.getOrNull()
+
+    private fun readBooleanField(instance: Any, name: String): Boolean? = runCatching {
+        generateSequence(instance.javaClass as Class<*>?) { it.superclass }
+            .mapNotNull { type -> runCatching { type.getDeclaredField(name) }.getOrNull() }
+            .firstOrNull()?.apply { isAccessible = true }?.getBoolean(instance)
+    }.getOrNull()
+
+    private fun readIntField(instance: Any, name: String): Int? = runCatching {
+        generateSequence(instance.javaClass as Class<*>?) { it.superclass }
+            .mapNotNull { type -> runCatching { type.getDeclaredField(name) }.getOrNull() }
+            .firstOrNull()?.apply { isAccessible = true }?.getInt(instance)
+    }.getOrNull()
 
     private fun installShortcutHooks(loader: ClassLoader, context: Context) {
         runCatching {
