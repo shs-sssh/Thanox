@@ -661,7 +661,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                             !pkg.isNullOrBlank() && uid != null &&
                             FeaturePolicyEngine.isWakeLockBlocked(
                                 cfg,
-                                PackageUser(pkg, android.os.UserHandle.getUserId(uid)),
+                                PackageUser(pkg, userIdFromUid(uid)),
                                 tag,
                                 flags
                             )
