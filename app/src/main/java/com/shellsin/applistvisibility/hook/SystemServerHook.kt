@@ -34,6 +34,7 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal class SystemServerHook(private val module: XposedModule) {
@@ -96,6 +97,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             "platform compatibility" to { installPlatformCompatHook(loader, context) },
             "visibility config observer" to { registerConfigObserver(context) },
             "feature config observer" to { registerFeatureConfigObserver(context) },
+            "installed apps snapshot" to { registerInstalledAppsSnapshotObserver(context) },
             "local identity snapshot" to { publishIdentitySnapshot(context) },
             "screen-off cleanup receiver" to { registerBackgroundCleanupReceiver(context) }
         )
@@ -155,6 +157,109 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.onFailure {
             log(Log.ERROR, "Unable to register deferred install: $it")
         }
+    }
+
+    private fun registerInstalledAppsSnapshotObserver(context: Context) {
+        publishInstalledAppsSnapshot(context)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiveContext: Context, intent: Intent) {
+                featureWorkerHandler.postDelayed({
+                    publishInstalledAppsSnapshot(context)
+                }, 1_500L)
+            }
+        }
+        runCatching {
+            context.registerReceiver(
+                receiver,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_PACKAGE_ADDED)
+                    addAction(Intent.ACTION_PACKAGE_REMOVED)
+                    addAction(Intent.ACTION_PACKAGE_CHANGED)
+                    addDataScheme("package")
+                },
+                null,
+                featureWorkerHandler,
+                Context.RECEIVER_EXPORTED
+            )
+            context.registerReceiver(
+                receiver,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_USER_ADDED)
+                    addAction(Intent.ACTION_USER_REMOVED)
+                },
+                null,
+                featureWorkerHandler,
+                Context.RECEIVER_EXPORTED
+            )
+        }.onFailure { log(Log.WARN, "Unable to observe package/user changes for app snapshot: $it") }
+    }
+
+    private fun publishInstalledAppsSnapshot(context: Context) {
+        runCatching {
+            val userManager = context.getSystemService(android.os.UserManager::class.java)
+                ?: error("UserManager unavailable")
+            val usersMethod = generateSequence(userManager.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { it.name == "getUsers" && it.parameterTypes.size <= 1 }
+                ?.apply { isAccessible = true }
+                ?: error("UserManager.getUsers unavailable")
+            val users = when (usersMethod.parameterTypes.size) {
+                0 -> usersMethod.invoke(userManager)
+                1 -> usersMethod.invoke(userManager, false)
+                else -> null
+            } as? List<*> ?: emptyList<Any>()
+            val userIds = (users.mapNotNull { it?.let { info -> readIntField(info, "id") } } + 0).distinct().sorted()
+
+            val pm = context.packageManager
+            val installedMethod = generateSequence(pm.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { method ->
+                    method.name == "getInstalledApplicationsAsUser" &&
+                        method.parameterTypes.size == 2 &&
+                        method.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                        method.parameterTypes[1] == Int::class.javaPrimitiveType
+                }?.apply { isAccessible = true }
+                ?: error("PackageManager.getInstalledApplicationsAsUser unavailable")
+
+            val snapshot = JSONArray()
+            var failures = 0
+            userIds.forEach { userId ->
+                runCatching {
+                    val installed = installedMethod.invoke(pm, PackageManager.GET_META_DATA, userId) as? List<*>
+                        ?: error("No application list for user=$userId")
+                    installed.filterIsInstance<ApplicationInfo>().forEach { info ->
+                        val packageName = info.packageName ?: return@forEach
+                        val label = runCatching { info.loadLabel(pm).toString() }
+                            .getOrDefault(packageName)
+                        val system = info.flags and (
+                            ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+                        ) != 0
+                        snapshot.put(
+                            JSONObject()
+                                .put("packageName", packageName)
+                                .put("label", label)
+                                .put("uid", info.uid)
+                                .put("userId", userId)
+                                .put("system", system)
+                        )
+                    }
+                }.onFailure {
+                    failures++
+                    log(Log.WARN, "Unable to enumerate installed apps for user=$userId: $it")
+                }
+            }
+            val extras = android.os.Bundle().apply { putString("json", snapshot.toString()) }
+            val result = context.contentResolver.call(
+                ConfigStore.CONFIG_URI, "setInstalledAppsSnapshot", null, extras
+            )
+            check(result?.getBoolean("ok") == true) {
+                result?.getString("error") ?: "Unable to publish installed-app snapshot"
+            }
+            log(
+                Log.INFO,
+                "Published installed-app snapshot: users=$userIds apps=${snapshot.length()} failedUsers=$failures"
+            )
+        }.onFailure { log(Log.WARN, "Unable to publish installed-app snapshot: $it") }
     }
 
     private fun publishIdentitySnapshot(context: Context) {
