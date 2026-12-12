@@ -204,6 +204,7 @@ internal class AppProcessHooks(
                             val key = when (base) {
                                 "imei" -> "imei_${slot.coerceIn(0, 2)}"
                                 "meid" -> "meid_${slot.coerceIn(0, 2)}"
+                                "network_operator" -> if (method.parameterTypes.isEmpty()) "sim_operator" else "network_operator"
                                 else -> base
                             }
                             identity(key, original) ?: original
@@ -225,7 +226,7 @@ internal class AppProcessHooks(
                         val original = chain.proceed() as? String
                         val field = when (key) {
                             "gsm.sim.operator.iso-country" -> "sim_country_iso"
-                            "gsm.operator.numeric" -> "network_operator"
+                            "gsm.operator.numeric" -> "sim_operator"
                             "gsm.operator.alpha" -> "network_operator_name"
                             "gsm.operator.iso-country" -> "network_country_iso"
                             else -> null
