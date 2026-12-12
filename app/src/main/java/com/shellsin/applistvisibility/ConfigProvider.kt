@@ -38,9 +38,8 @@ class ConfigProvider : ContentProvider() {
                     if (json.isNullOrBlank()) {
                         putString("error", "empty_snapshot")
                     } else {
-                        val saved = prefs.edit().putString("wake_lock_snapshot", json).commit()
-                        putBoolean("ok", saved)
-                        if (!saved) putString("error", "snapshot_write_failed")
+                        prefs.edit().putString("wake_lock_snapshot", json).apply()
+                        putBoolean("ok", true)
                     }
                 }
             }
