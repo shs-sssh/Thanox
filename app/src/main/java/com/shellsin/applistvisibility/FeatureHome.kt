@@ -1757,7 +1757,9 @@ private fun PrivacySettingsScreen(
             originalValues = runCatching {
                 val json = JSONObject(raw ?: "{}")
                 buildMap {
-                    fields.forEach { (key, _) ->
+                    val keys = json.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
                         json.optString(key).takeIf { it.isNotBlank() }?.let { put(key, it) }
                     }
                 }
@@ -1970,6 +1972,13 @@ private fun PrivacySettingsScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(app.label)
                                 Text(app.packageName, style = MaterialTheme.typography.bodySmall)
+                                val observedAndroidId = originalValues["${app.uid / 100_000}:${app.packageName}:android_id"]
+                                Text(
+                                    if (observedAndroidId != null) "已读取该应用原始 Android ID"
+                                    else "尚未采集应用级 Android ID（应用读取后自动记录）",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
