@@ -185,10 +185,14 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                 sensorModes = if (has) config.sensorModes - pkg else config.sensorModes + (pkg to FeaturePolicyEngine.SensorMode.ALWAYS.value)
             )
             FeatureEntry.PRIVACY -> config.copy(
-                identityProfileByPackage = if (has) config.identityProfileByPackage - pkg else config.identityProfileByPackage
+                identityProfiles = if (has || config.identityProfiles.any { it.id == "default" }) config.identityProfiles else config.identityProfiles + IdentityProfile("default", "默认隐匿配置", emptyMap()),
+                identityProfileByPackage = if (has) config.identityProfileByPackage - pkg else config.identityProfileByPackage + (pkg to "default")
             )
             else -> config
         })
+        if (!has && (entry == FeatureEntry.SENSORS || entry == FeatureEntry.PRIVACY)) {
+            ThanoxRemoteConfig.requestScope(pkg) { _, result -> message = result }
+        }
     }
 
     Scaffold { padding ->
