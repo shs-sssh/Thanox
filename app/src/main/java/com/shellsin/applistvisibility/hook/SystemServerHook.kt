@@ -815,14 +815,8 @@ internal class SystemServerHook(private val module: XposedModule) {
             if (cfg.taskSkipNotifications && notifications == null) return
             val audioUids = activePlaybackUids(context)
             if (cfg.taskSkipAudioFocus && audioUids == null) return
-            val vpnActive = runCatching {
-                val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
-                    ?: error("ConnectivityManager unavailable")
-                manager.allNetworks.any { network ->
-                    manager.getNetworkCapabilities(network)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
-                }
-            }.getOrNull()
-            if (cfg.taskSkipVpn && vpnActive == null) return
+            val vpnUids = if (cfg.taskSkipVpn) activeVpnUids(context) else emptySet()
+            if (cfg.taskSkipVpn && vpnUids == null) return
             val packageUid = packageUidForUser(context, pkg, userId) ?: return
             val process = context.getSystemService(ActivityManager::class.java)?.runningAppProcesses
                 ?.firstOrNull { it.uid == packageUid }
@@ -830,8 +824,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                 packageRef = PackageUser(pkg, userId),
                 hasAudioFocus = packageUid in audioUids.orEmpty(),
                 hasNotification = pkg in notifications.orEmpty(),
-                hasVpn = vpnActive == true,
-                isSystemOrCritical = packageUid < 10_000 || pkg in systemApps,
+                hasVpn = packageUid in vpnUids.orEmpty(),
+                isSystemOrCritical = isSystemOrCritical(context, packageUid, pkg),
                 hasForegroundService = process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE } == true
             )
             if (FeaturePolicyEngine.shouldRunTaskRemovalCleanup(cfg, state)) {
@@ -951,6 +945,11 @@ internal class SystemServerHook(private val module: XposedModule) {
                 log(Log.WARN, "Skip cleanup pass: active-audio state unavailable")
                 return@runCatching
             }
+            val vpnUids = if (cfg.skipVpn) activeVpnUids(context) else emptySet()
+            if (cfg.skipVpn && vpnUids == null) {
+                log(Log.WARN, "Skip cleanup pass: VPN owner state unavailable")
+                return@runCatching
+            }
             val processes = activityManager.runningAppProcesses ?: return@runCatching
             var cleaned = 0
             processes.filter { it.uid >= 10_000 }.forEach { process ->
@@ -962,7 +961,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                         hasAudioFocus = process.uid in audioUids.orEmpty(),
                         hasNotification = pkg in notifications.orEmpty(),
                         hasRecentTask = pkg in recent.orEmpty(),
-                        isSystemOrCritical = process.uid < 10_000 || pkg in systemApps,
+                        hasVpn = process.uid in vpnUids.orEmpty(),
+                        isSystemOrCritical = isSystemOrCritical(context, process.uid, pkg),
                         hasForegroundService = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
                     )
                     if (FeaturePolicyEngine.shouldRunScreenOffCleanup(cfg, state)) {
@@ -974,6 +974,29 @@ internal class SystemServerHook(private val module: XposedModule) {
             log(Log.INFO, "Screen-off cleanup pass finished; packages requested=$cleaned")
         }.onFailure { log(Log.ERROR, "Screen-off cleanup failed safely: $it") }
     }
+
+    private fun isSystemOrCritical(context: Context, uid: Int, packageName: String): Boolean {
+        if (uid < 10_000 || packageName in systemApps) return true
+        return runCatching {
+            context.packageManager.getPackagesForUid(uid).orEmpty().any { it in systemApps }
+        }.getOrDefault(true)
+    }
+
+    private fun activeVpnUids(context: Context): Set<Int>? = runCatching {
+        val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
+            ?: error("ConnectivityManager unavailable")
+        manager.allNetworks.mapNotNullTo(hashSetOf()) { network ->
+            val capabilities = manager.getNetworkCapabilities(network) ?: return@mapNotNullTo null
+            if (!capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
+                null
+            } else {
+                val ownerUid = capabilities.javaClass.getMethod("getOwnerUid").invoke(capabilities) as? Int
+                    ?: error("VPN owner UID unavailable")
+                if (ownerUid < 0) error("VPN owner UID invalid")
+                ownerUid
+            }
+        }
+    }.getOrNull()
 
     private fun activePlaybackUids(context: Context): Set<Int>? = runCatching {
         val audio = context.getSystemService(AudioManager::class.java) ?: error("AudioManager unavailable")
