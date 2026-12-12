@@ -753,11 +753,11 @@ internal class SystemServerHook(private val module: XposedModule) {
                 .setPriority(XposedInterface.PRIORITY_HIGHEST)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept { chain ->
+                    val intent = chain.args.firstOrNull() as? Intent
+                    val rawResult = chain.proceed()
+                    val result = rawResult as? android.content.pm.ResolveInfo ?: return@intercept rawResult
+                    val serviceInfo = result.serviceInfo ?: return@intercept result
                     try {
-                        val intent = chain.args.firstOrNull() as? Intent
-                        val rawResult = chain.proceed()
-                        val result = rawResult as? android.content.pm.ResolveInfo ?: return@intercept rawResult
-                        val serviceInfo = result.serviceInfo ?: return@intercept result
                         if (intent == null) return@intercept result
                         val ints = method.parameterTypes.indices.filter {
                             method.parameterTypes[it] == Int::class.javaPrimitiveType
@@ -801,7 +801,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         } else result
                     } catch (error: Throwable) {
                         log(Log.WARN, "Background service resolution decision failed open: $error")
-                        chain.proceed()
+                        rawResult
                     }
                 }
         }
