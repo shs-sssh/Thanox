@@ -346,8 +346,9 @@ internal class SystemServerHook(private val module: XposedModule) {
                 (method.name == "checkStartActivity" && method.parameterTypes.size >= 2)) &&
                 method.returnType == Boolean::class.javaPrimitiveType
         }
-        if (methods.isEmpty()) {
-            error("IntentFirewall start-check methods unavailable")
+        val hookedNames = methods.map { it.name }.toSet()
+        if (!hookedNames.containsAll(setOf("checkBroadcast", "checkStartActivity"))) {
+            error("IntentFirewall requires both checkBroadcast and checkStartActivity; found=$hookedNames")
         }
         methods.forEach { method ->
             runCatching {
@@ -399,7 +400,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                             chain.proceed()
                         }
                     }
-            }.onFailure { log(Log.WARN, "Unable to hook ${method.name}: $it") }
+            }.onFailure { log(Log.WARN, "Unable to hook ${method.name}: $it"); throw it }
         }
         log(Log.INFO, "Background-start hooks installed: ${methods.size}")
     }
