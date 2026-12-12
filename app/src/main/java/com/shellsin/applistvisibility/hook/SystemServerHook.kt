@@ -957,6 +957,12 @@ internal class SystemServerHook(private val module: XposedModule) {
                         else stopServiceAsUser(context, serviceIntent, userId)
                     }
             }
+            if (cfg.standbyUnbindServices) {
+                runCatching {
+                    val count = unbindClientServiceConnections(packageName, userId)
+                    log(Log.INFO, "Smart standby unbound $count client service connections for $packageName user=$userId")
+                }.onFailure { log(Log.WARN, "Unable to unbind client services for $packageName user=$userId: $it") }
+            }
             if (cfg.standbyMarkInactive) {
                 runCatching { setAppInactiveForUser(context, packageName, userId) }
                     .onFailure { log(Log.WARN, "Unable to mark $packageName user=$userId inactive: $it") }
