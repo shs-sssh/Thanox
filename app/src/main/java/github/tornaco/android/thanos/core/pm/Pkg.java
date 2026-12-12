@@ -3,14 +3,21 @@ package github.tornaco.android.thanos.core.pm;
 import android.os.Binder;
 import android.os.Parcel;
 import android.os.Parcelable;
-import android.os.UserHandle;
 
 import java.util.Objects;
 
 import github.tornaco.android.thanos.core.annotation.Keep;
 
+/**
+ * Thanox package/user key model. User IDs are derived from the Linux Android
+ * UID layout so this class can compile against the public SDK without hidden
+ * UserHandle APIs.
+ */
 @Keep
 public class Pkg implements Parcelable {
+    private static final int PER_USER_RANGE = 100000;
+    private static final int USER_SYSTEM = 0;
+
     private final String pkgName;
     private final int userId;
 
@@ -42,7 +49,7 @@ public class Pkg implements Parcelable {
     }
 
     @Override
-    public void writeToParcel(Parcel parcel, int i) {
+    public void writeToParcel(Parcel parcel, int flags) {
         parcel.writeString(pkgName);
         parcel.writeInt(userId);
     }
@@ -57,18 +64,15 @@ public class Pkg implements Parcelable {
 
     @Override
     public String toString() {
-        return "Pkg{" +
-                "pkgName='" + pkgName + '\'' +
-                ", userId=" + userId +
-                '}';
+        return "Pkg{" + "pkgName='" + pkgName + '\'' + ", userId=" + userId + '}';
     }
 
     @Override
-    public boolean equals(Object o) {
-        if (this == o) return true;
-        if (o == null || getClass() != o.getClass()) return false;
-        Pkg pkg = (Pkg) o;
-        return userId == pkg.userId && pkgName.equals(pkg.pkgName);
+    public boolean equals(Object other) {
+        if (this == other) return true;
+        if (other == null || getClass() != other.getClass()) return false;
+        Pkg pkg = (Pkg) other;
+        return userId == pkg.userId && Objects.equals(pkgName, pkg.pkgName);
     }
 
     @Override
@@ -81,18 +85,14 @@ public class Pkg implements Parcelable {
     }
 
     public static Pkg from(String pkgName, int uid) {
-        return new Pkg(pkgName, UserHandle.getUserId(uid));
-    }
-
-    public static Pkg fromAppInfo(AppInfo appInfo) {
-        return new Pkg(appInfo.getPkgName(), appInfo.getUserId());
+        return new Pkg(pkgName, Math.max(0, uid) / PER_USER_RANGE);
     }
 
     public static Pkg systemUserPkg(String pkgName) {
-        return new Pkg(pkgName, UserHandle.USER_SYSTEM);
+        return new Pkg(pkgName, USER_SYSTEM);
     }
 
     public static Pkg currentUserPkg(String pkgName) {
-        return new Pkg(pkgName, UserHandle.getUserId(Binder.getCallingUid()));
+        return new Pkg(pkgName, Math.max(0, Binder.getCallingUid()) / PER_USER_RANGE);
     }
 }
