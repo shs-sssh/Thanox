@@ -516,9 +516,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         .invoke(usage, packageName, true)
                 }.onFailure { log(Log.WARN, "Unable to mark $packageName inactive: $it") }
             }
-            if (cfg.standbyUnbindServices) {
-                log(Log.WARN, "Service unbind is configured for $packageName but no safe public system API exists; skipped")
-            }
+
             log(Log.INFO, "Smart standby applied to $packageName user=$userId")
         }.onFailure { log(Log.WARN, "Smart standby failed safely for $packageName: $it") }
     }
