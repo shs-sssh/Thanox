@@ -1,0 +1,104 @@
+package com.shellsin.applistvisibility
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class FeaturePolicyEngineTest {
+    private val app = PackageUser("example.app", 0)
+
+    @Test fun backgroundStartAllowOverridesBlock() {
+        val config = ThanoxFeatureConfig(
+            backgroundStartEnabled = true,
+            backgroundStartBlocked = setOf(app.key),
+            backgroundStartAllowed = setOf(app.key)
+        )
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(
+            config, FeaturePolicyEngine.StartRequest(app, 10_001, "launcher")
+        ))
+    }
+
+    @Test fun backgroundStartDoesNotBlockExplicitUserLaunchOrSystemCaller() {
+        val config = ThanoxFeatureConfig(backgroundStartEnabled = true, backgroundStartBlocked = setOf(app.key))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(
+            config, FeaturePolicyEngine.StartRequest(app, 10_001, "launcher", isExplicitUserLaunch = true)
+        ))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(
+            config, FeaturePolicyEngine.StartRequest(app, 1000, "android", isSystemCaller = true)
+        ))
+    }
+
+    @Test fun screenOffCleanupHonorsKeepAndSkipConditions() {
+        val config = ThanoxFeatureConfig(backgroundRunningEnabled = true, backgroundRunningKeep = setOf(app.key))
+        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(config, FeaturePolicyEngine.CleanupContext(app)))
+        val notKept = config.copy(backgroundRunningKeep = emptySet())
+        assertTrue(FeaturePolicyEngine.shouldRunScreenOffCleanup(notKept, FeaturePolicyEngine.CleanupContext(app)))
+        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(notKept, FeaturePolicyEngine.CleanupContext(app, hasAudioFocus = true)))
+    }
+
+    @Test fun taskRemovalRequiresPackageRuleAndHonorsVpnSkip() {
+        val config = ThanoxFeatureConfig(taskCleanupEnabled = true, taskCleanupPackages = setOf(app.key))
+        assertTrue(FeaturePolicyEngine.shouldRunTaskRemovalCleanup(config, FeaturePolicyEngine.CleanupContext(app)))
+        assertFalse(FeaturePolicyEngine.shouldRunTaskRemovalCleanup(config, FeaturePolicyEngine.CleanupContext(app, hasVpn = true)))
+    }
+
+    @Test fun smartStandbyOnlyRunsOnBackgroundTransition() {
+        val config = ThanoxFeatureConfig(smartStandbyEnabled = true, smartStandbyPackages = setOf(app.key))
+        assertFalse(FeaturePolicyEngine.shouldEnterSmartStandby(config, FeaturePolicyEngine.CleanupContext(app), false))
+        assertTrue(FeaturePolicyEngine.shouldEnterSmartStandby(config, FeaturePolicyEngine.CleanupContext(app), true))
+    }
+
+    @Test fun wakeLockMatchesTagAndFlagsNotJustPackage() {
+        val config = ThanoxFeatureConfig(
+            wakeLockEnabled = true,
+            wakeLockRules = mapOf(app.key to listOf(WakeLockRule("gps", 1)))
+        )
+        assertTrue(FeaturePolicyEngine.isWakeLockBlocked(config, app, "gps", 1))
+        assertFalse(FeaturePolicyEngine.isWakeLockBlocked(config, app, "audio", 1))
+        assertFalse(FeaturePolicyEngine.isWakeLockBlocked(config, app, "gps", 2))
+    }
+
+    @Test fun shortcutRulesArePackageScopedAndSupportRegex() {
+        val config = ThanoxFeatureConfig(
+            shortcutCleanerEnabled = true,
+            shortcutPackages = setOf("example.app"),
+            shortcutRules = listOf(ShortcutRule("example.app", setOf("Remove"), setOf("^Promo.*")))
+        )
+        assertTrue(FeaturePolicyEngine.shouldRemoveDynamicShortcut(config, "example.app", "Remove"))
+        assertTrue(FeaturePolicyEngine.shouldRemoveDynamicShortcut(config, "example.app", "Promo offer"))
+        assertFalse(FeaturePolicyEngine.shouldRemoveDynamicShortcut(config, "other.app", "Remove"))
+    }
+
+    @Test fun sensorModesRespectSixSecondWindow() {
+        val config = ThanoxFeatureConfig(sensorOffEnabled = true, sensorModes = mapOf("example.app" to 1))
+        assertTrue(FeaturePolicyEngine.shouldBlockSensor(config, "example.app", 5_999))
+        assertFalse(FeaturePolicyEngine.shouldBlockSensor(config, "example.app", 6_000))
+        assertFalse(FeaturePolicyEngine.shouldBlockSensor(config, "other.app", 1))
+    }
+
+    @Test fun identityMaskFallsBackForUnsetFieldsAndUnselectedApps() {
+        val config = ThanoxFeatureConfig(
+            privacyEnabled = true,
+            identityProfiles = listOf(IdentityProfile("p1", "test", mapOf("android_id" to "masked"))),
+            identityProfileByPackage = mapOf("example.app" to "p1")
+        )
+        assertEquals("masked", FeaturePolicyEngine.identityValue(config, "example.app", "android_id", "real"))
+        assertEquals("real", FeaturePolicyEngine.identityValue(config, "example.app", "imei", "real"))
+        assertEquals("real", FeaturePolicyEngine.identityValue(config, "other.app", "android_id", "real"))
+    }
+
+    @Test fun configCodecRoundTripsFeatureRules() {
+        val original = ThanoxFeatureConfig(
+            backgroundStartEnabled = true,
+            backgroundStartBlocked = setOf(app.key),
+            wakeLockRules = mapOf(app.key to listOf(WakeLockRule("tag", 7))),
+            identityProfiles = listOf(IdentityProfile("id", "Profile", mapOf("android_id" to "value"))),
+            identityProfileByPackage = mapOf(app.packageName to "id")
+        )
+        val decoded = ThanoxFeatureConfigCodec.decode(ThanoxFeatureConfigCodec.encode(original))
+        assertTrue(decoded.backgroundStartEnabled)
+        assertEquals(original.backgroundStartBlocked, decoded.backgroundStartBlocked)
+        assertEquals(original.wakeLockRules, decoded.wakeLockRules)
+        assertEquals(original.identityProfiles, decoded.identityProfiles)
+        assertEquals(original.identityProfileByPackage, decoded.identityProfileByPackage)
+    }
+}
