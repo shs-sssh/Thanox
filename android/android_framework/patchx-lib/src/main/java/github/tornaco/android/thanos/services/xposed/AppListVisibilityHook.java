@@ -79,6 +79,7 @@ final class AppListVisibilityHook {
             throw new IllegalStateException("Thanox preference service is unavailable");
         }
         prefs = manager.getPrefManager();
+        prefs.putBoolean(HOOK_STATUS_KEY, false);
         reloadConfig();
         FILTER_COUNT.set(prefs.getInt(FILTER_COUNT_KEY, 0));
         loadSystemApps(context);
@@ -180,25 +181,30 @@ final class AppListVisibilityHook {
     }
 
     private static String[] getPackagesForUid(Object snapshot, int uid) throws Exception {
+        long identity = Binder.clearCallingIdentity();
         try {
-            Method publicMethod = snapshot.getClass().getMethod("getPackagesForUid", int.class);
-            Object result = publicMethod.invoke(snapshot, uid);
-            return result instanceof String[] ? (String[]) result : null;
-        } catch (NoSuchMethodException ignored) {
-            // Fall back to declared methods for non-public Computer implementations.
-        }
-        for (Class<?> type = snapshot.getClass(); type != null; type = type.getSuperclass()) {
-            for (Method method : type.getDeclaredMethods()) {
-                if ("getPackagesForUid".equals(method.getName())
-                        && method.getParameterTypes().length == 1
-                        && method.getParameterTypes()[0] == int.class) {
-                    method.setAccessible(true);
-                    Object result = method.invoke(snapshot, uid);
-                    return result instanceof String[] ? (String[]) result : null;
+            try {
+                Method publicMethod = snapshot.getClass().getMethod("getPackagesForUid", int.class);
+                Object result = publicMethod.invoke(snapshot, uid);
+                return result instanceof String[] ? (String[]) result : null;
+            } catch (NoSuchMethodException ignored) {
+                // Fall back to declared methods for non-public Computer implementations.
+            }
+            for (Class<?> type = snapshot.getClass(); type != null; type = type.getSuperclass()) {
+                for (Method method : type.getDeclaredMethods()) {
+                    if ("getPackagesForUid".equals(method.getName())
+                            && method.getParameterTypes().length == 1
+                            && method.getParameterTypes()[0] == int.class) {
+                        method.setAccessible(true);
+                        Object result = method.invoke(snapshot, uid);
+                        return result instanceof String[] ? (String[]) result : null;
+                    }
                 }
             }
+            return null;
+        } finally {
+            Binder.restoreCallingIdentity(identity);
         }
-        return null;
     }
 
     private static String getPackageName(Object packageState) {
