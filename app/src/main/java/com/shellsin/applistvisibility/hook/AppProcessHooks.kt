@@ -53,12 +53,13 @@ internal class AppProcessHooks(
     private fun installIdentityHooks(loader: ClassLoader) {
         runCatching {
             val secure = loader.loadClass("android.provider.Settings\$Secure")
-            val androidId = secure.declaredMethods.firstOrNull {
-                it.name == "getString" && it.parameterTypes.size == 2 &&
-                    it.parameterTypes[1] == String::class.java
-            }
-            if (androidId != null) {
-                module.hook(androidId)
+            val androidIdMethods = generateSequence(secure as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .filter { it.name == "getString" || it.name == "getStringForUser" }
+                .filter { it.parameterTypes.size >= 2 && it.parameterTypes[1] == String::class.java }
+                .toList()
+            androidIdMethods.forEach { method ->
+                module.hook(method)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
                         val key = chain.getArg(1) as? String
