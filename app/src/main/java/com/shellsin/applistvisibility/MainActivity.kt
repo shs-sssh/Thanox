@@ -39,8 +39,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
-private data class InstalledApp(val packageName: String, val label: String, val isSystem: Boolean, val uid: Int) {
-    val userId: Int get() = uid / 100_000
+private data class InstalledApp(
+    val packageName: String,
+    val label: String,
+    val isSystem: Boolean,
+    val uid: Int,
+    val userId: Int = uid / 100_000
+) {
     val key: String get() = "$userId:$packageName"
 }
 private enum class Page(val title: String) {
@@ -85,7 +90,7 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
         runCatching {
             val snapshot = ConfigStore.installedApps(context)
             val installed = if (snapshot.isNotEmpty()) {
-                snapshot.map { InstalledApp(it.packageName, it.label, it.system, it.uid) }
+                snapshot.map { InstalledApp(it.packageName, it.label, it.system, it.uid, it.userId) }
             } else {
                 @Suppress("DEPRECATION")
                 context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA).map {
