@@ -675,9 +675,12 @@ internal class SystemServerHook(private val module: XposedModule) {
                                     context.packageManager.getPackagesForUid(receiverUid)?.toList().orEmpty()
                                         .ifEmpty { listOfNotNull(resolvedComponent?.packageName) }
                                 } else {
-                                    listOfNotNull(resolvedComponent?.packageName ?: intent.component?.packageName ?: intent.getPackage() ?: resolvedActivity?.packageName)
+                                    listOfNotNull(
+                                        resolvedComponent?.packageName ?: intent.component?.packageName
+                                            ?: intent.getPackage() ?: resolvedActivity?.packageName ?: resolvedApp?.packageName
+                                    )
                                 }
-                                val targetUid = receiverUid ?: resolvedActivity?.applicationInfo?.uid
+                                val targetUid = receiverUid ?: resolvedApp?.uid ?: resolvedActivity?.applicationInfo?.uid
                                 val userId = targetUid?.let(::userIdFromUid) ?: userIdFromUid(callerUid)
                                 val activityManager = context.getSystemService(ActivityManager::class.java)
                                 val running = activityManager?.runningAppProcesses.orEmpty()
