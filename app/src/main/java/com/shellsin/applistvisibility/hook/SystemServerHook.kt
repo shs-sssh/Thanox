@@ -1712,7 +1712,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 log(Log.WARN, "Skip cleanup pass: notification state unavailable")
                 return@runCatching
             }
-            val recent = if (cfg.skipRecentTasks) recentTaskKeys(activityManager) else emptySet()
+            val recent = if (cfg.skipRecentTasks) recentTaskKeys(context, androidUserIds(context)) else emptySet()
             if (cfg.skipRecentTasks && recent == null) {
                 log(Log.WARN, "Skip cleanup pass: recent-task state unavailable")
                 return@runCatching
