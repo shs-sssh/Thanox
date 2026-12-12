@@ -1685,6 +1685,9 @@ internal class SystemServerHook(private val module: XposedModule) {
                 ?.firstOrNull { it.uid == packageUid }
             val state = FeaturePolicyEngine.CleanupContext(
                 packageRef = PackageUser(pkg, userId),
+                isForeground = process?.importance?.let {
+                    it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+                } == true,
                 hasAudioFocus = packageUid in audioUids.orEmpty(),
                 hasNotification = "$userId:$pkg" in notifications.orEmpty(),
                 hasRecentTask = "$userId:$pkg" in remainingTasks,
