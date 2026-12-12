@@ -366,7 +366,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                             val receiverUid = if (method.name == "checkBroadcast") args.getOrNull(4) as? Int else null
                             val cfg = currentFeatureConfig(context)
                             if (!cfg.backgroundStartEnabled || intent == null || callerUid == null ||
-                                callerUid < 10_000 || isHomeCaller(context, callerUid)
+                                (callerUid < 10_000 && callerUid != 0 && callerUid != 2000) ||
+                                isHomeCaller(context, callerUid)
                             ) {
                                 chain.proceed()
                             } else {
