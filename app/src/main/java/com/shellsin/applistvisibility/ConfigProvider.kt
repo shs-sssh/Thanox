@@ -1,5 +1,8 @@
 package com.shellsin.applistvisibility
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -8,6 +11,7 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Process
+import org.json.JSONArray
 import org.json.JSONObject
 
 class ConfigProvider : ContentProvider() {
@@ -23,7 +27,7 @@ class ConfigProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
-        if (!allowedCaller() && method != "recordIdentityValue") {
+        if (!allowedCaller() && method !in setOf("recordIdentityValue", "recordPrivacyUse")) {
             return Bundle().apply { putString("error", "caller_not_allowed") }
         }
         val prefs = preferences()
@@ -60,6 +64,73 @@ class ConfigProvider : ContentProvider() {
                     check(prefs.edit().putString("identity_snapshot", snapshot.toString()).commit())
                     putBoolean("ok", true)
                 }
+            }
+            "recordPrivacyUse" -> Bundle().apply {
+                val callerUid = Binder.getCallingUid()
+                val packageName = extras?.getString("packageName").orEmpty()
+                val field = extras?.getString("field").orEmpty()
+                val verified = runCatching {
+                    require(callerUid >= 10_000)
+                    require(packageName.isNotBlank() && field.isNotBlank())
+                    requireNotNull(requireNotNull(context).getSystemService(android.app.AppOpsManager::class.java))
+                        .checkPackage(callerUid, packageName)
+                }.isSuccess
+                if (!verified) {
+                    putString("error", "privacy_record_caller_invalid")
+                } else {
+                    val config = ThanoxFeatureConfigCodec.decode(prefs.getString("feature_config", null))
+                    val profileId = config.identityProfileByPackage["${callerUid / 100_000}:$packageName"]
+                        ?: config.identityProfileByPackage[packageName]
+                    val profile = config.identityProfiles.firstOrNull { it.id == profileId }
+                    val records = runCatching {
+                        JSONArray(prefs.getString("privacy_cheat_records", "[]"))
+                    }.getOrDefault(JSONArray())
+                    records.put(
+                        JSONObject()
+                            .put("packageName", packageName)
+                            .put("userId", callerUid / 100_000)
+                            .put("field", field)
+                            .put("timeMills", System.currentTimeMillis())
+                    )
+                    while (records.length() > 500) records.remove(0)
+                    check(prefs.edit().putString("privacy_cheat_records", records.toString()).commit())
+
+                    if (profile?.showN == true) {
+                        runCatching {
+                            val notificationManager = requireNotNull(context)
+                                .getSystemService(NotificationManager::class.java)
+                            val channelId = "identity_privacy_access"
+                            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                                notificationManager.createNotificationChannel(
+                                    NotificationChannel(
+                                        channelId,
+                                        "隐匿访问通知",
+                                        NotificationManager.IMPORTANCE_LOW
+                                    )
+                                )
+                            }
+                            val notification = Notification.Builder(requireNotNull(context), channelId)
+                                .setSmallIcon(android.R.drawable.stat_notify_more)
+                                .setContentTitle("隐匿访问已生效")
+                                .setContentText("$packageName 读取了 $field")
+                                .setAutoCancel(true)
+                                .build()
+                            notificationManager.notify(
+                                "$packageName:$field",
+                                (packageName + field).hashCode(),
+                                notification
+                            )
+                        }
+                    }
+                    putBoolean("ok", true)
+                }
+            }
+            "getPrivacyCheatRecords" -> Bundle().apply {
+                putString("json", prefs.getString("privacy_cheat_records", "[]"))
+            }
+            "clearPrivacyCheatRecords" -> Bundle().apply {
+                check(prefs.edit().putString("privacy_cheat_records", "[]").commit())
+                putBoolean("ok", true)
             }
             "getInstalledAppsSnapshot" -> Bundle().apply {
                 putString("json", prefs.getString("installed_apps_snapshot", "[]"))
