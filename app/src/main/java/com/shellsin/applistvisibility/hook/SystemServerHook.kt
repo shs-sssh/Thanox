@@ -44,6 +44,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val backgroundServiceResolverHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val backgroundServiceRegistrationHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val standbyBlockedPackages = ConcurrentHashMap.newKeySet<String>()
+    private val allowedProcessStarts = ConcurrentHashMap<String, Long>()
     private val wakeLockStateLock = Any()
     private val wakeLockObservations = LinkedHashMap<String, WakeLockObservation>()
     private val wakeLockTokens = java.util.IdentityHashMap<IBinder, String>()
@@ -624,6 +625,14 @@ internal class SystemServerHook(private val module: XposedModule) {
     }
 
 
+    private fun markAllowedProcessStart(packageName: String, userId: Int) {
+        allowedProcessStarts["$userId:$packageName"] = android.os.SystemClock.elapsedRealtime() + 10_000L
+    }
+
+    private fun consumeAllowedProcessStart(packageName: String, userId: Int): Boolean {
+        val deadline = allowedProcessStarts.remove("$userId:$packageName") ?: return false
+        return android.os.SystemClock.elapsedRealtime() <= deadline
+    }
     private fun installBackgroundStartHooks(loader: ClassLoader, context: Context) {
         val firewall = runCatching { loader.loadClass("com.android.server.firewall.IntentFirewall") }
             .getOrNull() ?: error("IntentFirewall class unavailable; background-start hooks skipped")
@@ -720,7 +729,10 @@ internal class SystemServerHook(private val module: XposedModule) {
                                 if (blocked) {
                                     log(Log.INFO, "Blocked background ${method.name}: callerUid=$callerUid targets=$targetPackages")
                                     false
-                                } else chain.proceed()
+                                } else {
+                                    targetPackages.forEach { markAllowedProcessStart(it, userId) }
+                                    chain.proceed()
+                                }
                             }
                         } catch (error: Throwable) {
                             log(Log.WARN, "Background-start decision failed open: $error")
@@ -829,7 +841,10 @@ internal class SystemServerHook(private val module: XposedModule) {
                         if (denied) {
                             log(Log.INFO, "Blocked background service resolution: callerUid=$callerUid target=$userId:$packageName")
                             null
-                        } else result
+                        } else {
+                            markAllowedProcessStart(packageName, userId)
+                            result
+                        }
                     } catch (error: Throwable) {
                         log(Log.WARN, "Background service resolution decision failed open: $error")
                         rawResult
@@ -872,7 +887,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                                     process.uid == info.uid &&
                                         process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
                                 }
-                            val blocked = FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
+                            val priorDecisionAllowed = consumeAllowedProcessStart(info.packageName, userId)
+                            val blocked = !priorDecisionAllowed && FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
                                 currentFeatureConfig(context),
                                 PackageUser(info.packageName, userId),
                                 isFromBackground = true,
