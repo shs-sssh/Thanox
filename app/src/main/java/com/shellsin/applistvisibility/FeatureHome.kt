@@ -1079,20 +1079,14 @@ private fun FeatureGlobalSettingsScreen(
                         }
                     }
                     SkipOption("跳过前台应用", config.skipForeground) { save(config.copy(skipForeground = it)) }
-                    SkipOption("跳过活动音频播放的应用", config.skipAudioFocus) { save(config.copy(skipAudioFocus = it)) }
-                    Text("当前独立版通过活动播放会话近似判断音频保护，不等同于原版的 Audio Focus 状态。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SkipOption("跳过音频焦点持有应用", config.skipAudioFocus) { save(config.copy(skipAudioFocus = it)) }
                     SkipOption("跳过有通知的应用", config.skipNotifications) { save(config.copy(skipNotifications = it)) }
                     SkipOption("跳过最近任务中的应用", config.skipRecentTasks) { save(config.copy(skipRecentTasks = it)) }
                     SkipOption("跳过 VPN 应用", config.skipVpn) { save(config.copy(skipVpn = it)) }
                 }
                 FeatureEntry.TASK_CLEANUP -> {
                     SkipOption("跳过有通知的应用", config.taskSkipNotifications) { save(config.copy(taskSkipNotifications = it)) }
-                    SkipOption("跳过活动音频播放的应用", config.taskSkipAudioFocus) { save(config.copy(taskSkipAudioFocus = it)) }
-                    Text("当前独立版通过活动播放会话近似判断音频保护，不等同于原版的 Audio Focus 状态。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SkipOption("跳过音频焦点持有应用", config.taskSkipAudioFocus) { save(config.copy(taskSkipAudioFocus = it)) }
                     SkipOption("跳过 VPN 应用", config.taskSkipVpn) { save(config.copy(taskSkipVpn = it)) }
                 }
                 FeatureEntry.SMART_STANDBY -> {
