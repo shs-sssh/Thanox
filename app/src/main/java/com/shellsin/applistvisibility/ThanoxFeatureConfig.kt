@@ -95,7 +95,7 @@ object ThanoxFeatureConfigCodec {
                 if (pkg.isBlank()) null else ShortcutRule(pkg, row.optJSONArray("exactLabels").strings(), row.optJSONArray("labelRegexes").strings())
             }
             ThanoxFeatureConfig(
-                version = CURRENT_VERSION,
+                version = ThanoxFeatureConfig.CURRENT_VERSION,
                 backgroundStartEnabled = o.optBoolean("backgroundStartEnabled", defaults.backgroundStartEnabled),
                 backgroundStartBlocked = o.optJSONArray("backgroundStartBlocked").strings(),
                 backgroundStartAllowed = o.optJSONArray("backgroundStartAllowed").strings(),
