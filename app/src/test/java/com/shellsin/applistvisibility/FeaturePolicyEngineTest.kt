@@ -116,6 +116,41 @@ class FeaturePolicyEngineTest {
         assertTrue(FeaturePolicyEngine.shouldEnterSmartStandby(config, FeaturePolicyEngine.CleanupContext(app), true))
     }
 
+    @Test fun smartStandbyProtectsForegroundServices() {
+        val config = ThanoxFeatureConfig(smartStandbyEnabled = true, smartStandbyPackages = setOf(app.key))
+        assertFalse(FeaturePolicyEngine.shouldEnterSmartStandby(
+            config, FeaturePolicyEngine.CleanupContext(app, hasForegroundService = true), true
+        ))
+    }
+
+    @Test fun appPoliciesAreIsolatedAcrossAndroidUsers() {
+        val workApp = PackageUser("example.app", 10)
+        val config = ThanoxFeatureConfig(
+            backgroundStartEnabled = true,
+            backgroundStartBlocked = setOf(workApp.key),
+            sensorOffEnabled = true,
+            sensorModes = mapOf(workApp.key to FeaturePolicyEngine.SensorMode.ALWAYS.value),
+            privacyEnabled = true,
+            identityProfiles = listOf(
+                IdentityProfile("main", "Main", mapOf("android_id" to "main-id")),
+                IdentityProfile("work", "Work", mapOf("android_id" to "work-id"))
+            ),
+            identityProfileByPackage = mapOf("0:example.app" to "main", workApp.key to "work")
+        )
+        assertTrue(FeaturePolicyEngine.shouldBlockBackgroundStart(
+            config, FeaturePolicyEngine.StartRequest(workApp, 10_001, "caller.app")
+        ))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(
+            config, FeaturePolicyEngine.StartRequest(PackageUser("example.app", 0), 10_001, "caller.app")
+        ))
+        assertTrue(FeaturePolicyEngine.shouldBlockSensor(config, "example.app", 10, 100))
+        assertFalse(FeaturePolicyEngine.shouldBlockSensor(config, "example.app", 0, 100))
+        assertEquals("work-id", FeaturePolicyEngine.identityValue(config, "example.app", 10, "android_id", "real"))
+        assertEquals("main-id", FeaturePolicyEngine.identityValue(config, "example.app", 0, "android_id", "real"))
+    }
+
+
+
     @Test fun wakeLockMatchesTagAndFlagsNotJustPackage() {
         val config = ThanoxFeatureConfig(
             wakeLockEnabled = true,
@@ -192,7 +227,7 @@ class FeaturePolicyEngineTest {
             manualCleanupRequestId = 1_765_500_000_000L,
             wakeLockRules = mapOf(app.key to listOf(WakeLockRule("tag", 7))),
             identityProfiles = listOf(IdentityProfile("id", "Profile", mapOf("android_id" to "value"))),
-            identityProfileByPackage = mapOf(app.packageName to "id")
+            identityProfileByPackage = mapOf(app.key to "id")
         )
         val decoded = ThanoxFeatureConfigCodec.decode(ThanoxFeatureConfigCodec.encode(original))
         assertTrue(decoded.backgroundStartEnabled)
