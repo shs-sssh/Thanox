@@ -73,7 +73,29 @@ internal data class HomeApp(
     val label: String,
     val system: Boolean,
     val uid: Int
-)
+) {
+    val userId: Int get() = uid / 100_000
+    val key: String get() = "$userId:$packageName"
+}
+
+private fun loadHomeApps(context: android.content.Context): List<HomeApp> {
+    val snapshot = ConfigStore.installedApps(context)
+    if (snapshot.isNotEmpty()) {
+        return snapshot.map { HomeApp(it.packageName, it.label, it.system, it.uid) }
+    }
+    @Suppress("DEPRECATION")
+    return context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+        .map {
+            HomeApp(
+                it.packageName,
+                runCatching { it.loadLabel(context.packageManager).toString() }.getOrDefault(it.packageName),
+                (it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0,
+                it.uid
+            )
+        }
+        .distinctBy { it.key }
+        .sortedBy { it.label.lowercase() }
+}
 
 internal enum class AppListFilter(val title: String) {
     THIRD_PARTY("第三方应用"),
@@ -476,20 +498,8 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        runCatching {
-            @Suppress("DEPRECATION")
-            context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-                .map {
-                    HomeApp(
-                        it.packageName,
-                        runCatching { it.loadLabel(context.packageManager).toString() }.getOrDefault(it.packageName),
-                        (it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0,
-                        it.uid
-                    )
-                }
-                .distinctBy { it.packageName }
-                .sortedBy { it.label.lowercase() }
-        }.onSuccess { apps = it }
+        runCatching { loadHomeApps(context) }
+            .onSuccess { apps = it }
             .onFailure { message = "读取应用列表失败：${it.message}" }
     }
 
@@ -2017,20 +2027,8 @@ private fun AllAppsScreen(onBack: () -> Unit) {
     var showSearch by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        runCatching {
-            @Suppress("DEPRECATION")
-            context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-                .map {
-                    HomeApp(
-                        it.packageName,
-                        runCatching { it.loadLabel(context.packageManager).toString() }.getOrDefault(it.packageName),
-                        (it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0,
-                        it.uid
-                    )
-                }
-                .distinctBy { it.packageName }
-                .sortedBy { it.label.lowercase() }
-        }.onSuccess { apps = it }
+        runCatching { loadHomeApps(context) }
+            .onSuccess { apps = it }
     }
 
     val visibleApps = apps.filter { app ->
