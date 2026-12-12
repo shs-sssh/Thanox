@@ -12,7 +12,21 @@ class VisibilityModule : XposedModule() {
         log(Log.INFO, TAG, "Module loaded in ${param.processName}")
     }
 
-    override fun onPackageLoaded(param: PackageLoadedParam) {\n        val pkg = param.packageName\n        if (pkg == "com.shellsin.applistvisibility") return\n        runCatching {\n            val json = getRemotePreferences("thanox").getString("feature_config", null)\n            val config = ThanoxFeatureConfigCodec.decode(json)\n            if (config.sensorOffEnabled && pkg in config.sensorModes ||\n                config.privacyEnabled && pkg in config.identityProfileByPackage\n            ) {\n                AppProcessHooks(this, pkg, config).install(param.defaultClassLoader)\n            }\n        }.onFailure { log(Log.WARN, TAG, "App-process hook failed open for $pkg: $it") }\n    }\n\n    override fun onSystemServerStarting(param: SystemServerStartingParam) {
+    override fun onPackageLoaded(param: PackageLoadedParam) {
+        val pkg = param.packageName
+        if (pkg == "com.shellsin.applistvisibility") return
+        runCatching {
+            val json = getRemotePreferences("thanox").getString("feature_config", null)
+            val config = ThanoxFeatureConfigCodec.decode(json)
+            if (config.sensorOffEnabled && pkg in config.sensorModes ||
+                config.privacyEnabled && pkg in config.identityProfileByPackage
+            ) {
+                AppProcessHooks(this, pkg, config).install(param.defaultClassLoader)
+            }
+        }.onFailure { log(Log.WARN, TAG, "App-process hook failed open for $pkg: $it") }
+    }
+
+    override fun onSystemServerStarting(param: SystemServerStartingParam) {
         log(Log.INFO, TAG, "system_server starting; API=$apiVersion")
         SystemServerHook(this).start(param.classLoader)
     }
