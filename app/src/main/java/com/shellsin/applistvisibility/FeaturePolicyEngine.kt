@@ -42,6 +42,7 @@ object FeaturePolicyEngine {
         if (config.skipAudioFocus && app.hasAudioFocus) return false
         if (config.skipNotifications && app.hasNotification) return false
         if (config.skipRecentTasks && app.hasRecentTask) return false
+        if (config.skipVpn && app.hasVpn) return false
         return true
     }
 
