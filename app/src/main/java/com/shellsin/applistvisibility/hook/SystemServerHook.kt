@@ -100,7 +100,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             "visibility config observer" to { registerConfigObserver(context) },
             "feature config observer" to { registerFeatureConfigObserver(context) },
             "installed apps snapshot" to { registerInstalledAppsSnapshotObserver(context) },
-            "local identity snapshot" to { publishIdentitySnapshot(context) },
+            "local identity snapshot" to { registerIdentitySnapshotObserver(context) },
             "screen-off cleanup receiver" to { registerBackgroundCleanupReceiver(context) }
         )
         val failedInstallers = mutableListOf<String>()
@@ -262,6 +262,31 @@ internal class SystemServerHook(private val module: XposedModule) {
                 "Published installed-app snapshot: users=$userIds apps=${snapshot.length()} failedUsers=$failures"
             )
         }.onFailure { log(Log.WARN, "Unable to publish installed-app snapshot: $it") }
+    }
+
+    private fun registerIdentitySnapshotObserver(context: Context) {
+        publishIdentitySnapshot(context)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiveContext: Context, intent: Intent) {
+                featureWorkerHandler.postDelayed({
+                    publishIdentitySnapshot(context)
+                }, 2_000L)
+            }
+        }
+        runCatching {
+            context.registerReceiver(
+                receiver,
+                IntentFilter().apply {
+                    addAction("android.intent.action.SIM_STATE_CHANGED")
+                    addAction("android.telephony.action.DEFAULT_SUBSCRIPTION_CHANGED")
+                    addAction("android.telephony.action.SUBSCRIPTION_CARRIER_IDENTITY_CHANGED")
+                    addAction("android.telephony.action.MULTI_SIM_CONFIG_CHANGED")
+                },
+                null,
+                featureWorkerHandler,
+                Context.RECEIVER_EXPORTED
+            )
+        }.onFailure { log(Log.WARN, "Unable to observe SIM/subscription changes: $it") }
     }
 
     private fun publishIdentitySnapshot(context: Context) {
