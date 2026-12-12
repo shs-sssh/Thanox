@@ -1,0 +1,107 @@
+name: App List Visibility CI
+
+on:
+  push:
+    branches:
+      - feature/app-list-visibility
+  pull_request:
+    branches:
+      - master
+    paths:
+      - "android/app/**"
+      - "android/android_framework/**"
+      - "android/buildSrc/**"
+      - "android/gradle/**"
+      - ".github/workflows/app-list-visibility.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-list-visibility-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Thanox PRC debug APK
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: android/**/*.gradle*
+
+      - name: Initialize private Thanox submodules
+        env:
+          SUBMODULE_TOKEN: ${{ secrets.GH_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$SUBMODULE_TOKEN" ]; then
+            echo "::error::Missing GH_ACCESS_TOKEN. Add a GitHub token with read access to Tornaco/Thanox-Internal in this fork's Actions secrets."
+            exit 1
+          fi
+
+          git config --global --add url."https://x-access-token:${SUBMODULE_TOKEN}@github.com/".insteadOf "git@github.com:"
+          git config --global --add url."https://x-access-token:${SUBMODULE_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
+          git config --global --add url."https://x-access-token:${SUBMODULE_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git submodule sync --recursive
+          git submodule update --init --recursive --jobs 8
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build packages
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;30.0.3" \
+            "ndk;29.0.14206865" \
+            "cmake;3.22.1"
+
+      - name: Create temporary CI signing key
+        run: |
+          mkdir -p android/environment/keys
+          keytool -genkeypair -v \
+            -keystore android/environment/keys/android.jks \
+            -storepass thanox-ci-password \
+            -keypass thanox-ci-password \
+            -alias ci \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Thanox CI,O=Thanox,C=SG"
+
+      - name: Build Magisk resource package and app
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew \
+            :android_framework:patch-magisk:module:zipRelease \
+            :android_framework:patchx-lib:build \
+            :app:assemblePrcDebug \
+            --no-daemon \
+            --stacktrace \
+            --max-workers 2 \
+            -PnoMinify=true \
+            -PkeyAlias=ci \
+            -PkeyPassword=thanox-ci-password
+
+      - name: Upload PRC debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: thanox-prc-debug-${{ github.sha }}
+          path: android/out/app/outputs/apk/prc/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
