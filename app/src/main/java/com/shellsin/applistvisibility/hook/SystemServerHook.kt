@@ -37,6 +37,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val lastLoggedCaller = AtomicReference<String?>(null)
     @Volatile private var installed = false
     @Volatile private var taskCallbackInstalled = false
+    @Volatile private var taskConstructorHooksInstalled = false
     @Volatile private var configLoaded = false
     private val cleanupHandler = Handler(Looper.getMainLooper())
     @Volatile private var cleanupRunnable: Runnable? = null
@@ -49,6 +50,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         } catch (error: Throwable) {
             log(Log.WARN, "Initial install deferred: $error")
             registerDeferredInstall(loader)
+            installTaskRemovalHook(loader, null)
         }
     }
 
@@ -623,7 +625,8 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.onFailure { log(Log.WARN, "Wake-lock hook unavailable: $it") }
     }
 
-    private fun installTaskRemovalHook(loader: ClassLoader, context: Context) {
+    private fun installTaskRemovalHook(loader: ClassLoader, context: Context?) {
+        if (taskConstructorHooksInstalled) return
         runCatching {
             val atmClass = loader.loadClass("com.android.server.wm.ActivityTaskManagerService")
             atmClass.declaredConstructors.forEach { constructor ->
@@ -634,12 +637,23 @@ internal class SystemServerHook(private val module: XposedModule) {
                         val result = chain.proceed()
                         val instance = chain.thisObject
                         if (instance != null && !taskCallbackInstalled) {
-                            runCatching { registerTaskCallback(instance, loader, context) }
-                                .onFailure { log(Log.WARN, "Recent-task callback registration deferred: $it") }
+                            val currentContext = context ?: getSystemContext()
+                            if (currentContext != null) {
+                                runCatching { registerTaskCallback(instance, loader, currentContext) }
+                                    .onFailure { log(Log.WARN, "Recent-task callback registration deferred: $it") }
+                            } else {
+                                cleanupHandler.postDelayed({
+                                    val retryContext = getSystemContext()
+                                    if (retryContext != null && !taskCallbackInstalled) {
+                                        runCatching { registerTaskCallback(instance, loader, retryContext) }
+                                    }
+                                }, 1_000L)
+                            }
                         }
                         result
                     }
             }
+            taskConstructorHooksInstalled = true
             log(Log.INFO, "ActivityTaskManager constructor hooks installed")
         }.onFailure { log(Log.WARN, "Task-removal hook unavailable: $it") }
     }
