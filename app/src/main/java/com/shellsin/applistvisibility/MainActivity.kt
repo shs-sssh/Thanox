@@ -90,9 +90,9 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     LaunchedEffect(Unit) {
         runCatching {
             var snapshot = emptyList<InstalledAppSnapshot>()
-            repeat(10) {
+            for (attempt in 0 until 10) {
                 snapshot = ConfigStore.installedApps(context)
-                if (snapshot.isNotEmpty()) return@repeat
+                if (snapshot.isNotEmpty()) break
                 delay(2_000L)
             }
             val installed = if (snapshot.isNotEmpty()) {
