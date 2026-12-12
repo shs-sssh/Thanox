@@ -111,7 +111,9 @@ object FeaturePolicyEngine {
         app: CleanupContext,
         isTransitioningToBackground: Boolean
     ): Boolean {
-        if (!config.smartStandbyEnabled || !isTransitioningToBackground || app.isSystemOrCritical) return false
+        if (!config.smartStandbyEnabled || !isTransitioningToBackground ||
+            app.isSystemOrCritical || app.hasForegroundService
+        ) return false
         val key = app.packageRef.key
         if (key !in config.smartStandbyPackages && app.packageRef.packageName !in config.smartStandbyPackages) return false
         if (config.standbyBypassNotifications && app.hasNotification) return false
