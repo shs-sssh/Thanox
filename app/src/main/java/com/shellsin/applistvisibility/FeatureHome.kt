@@ -2167,10 +2167,25 @@ private fun PrivacySettingsScreen(
                         Text("显示隐匿访问通知", Modifier.weight(1f))
                         Switch(showN, onCheckedChange = { showN = it })
                     }
-                    Text("设备序列号（原版只读，不作为伪装字段）：${originalValues["serial"] ?: "系统未提供"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("本机实际读取值与伪装值对照", style = MaterialTheme.typography.titleMedium)
+                    Text("需要修改的值", style = MaterialTheme.typography.titleMedium)
+                    fields.forEach { (key, label) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(label, style = MaterialTheme.typography.labelLarge)
+                            OutlinedTextField(
+                                value = values[key].orEmpty(),
+                                onValueChange = { value ->
+                                    values = values.toMutableMap().apply {
+                                        if (value.isBlank()) remove(key) else put(key, value)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("伪装值（留空表示不修改）") },
+                                singleLine = true
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                    Text("本机实际值（只读）", style = MaterialTheme.typography.titleMedium)
                     if (compareOptions.isNotEmpty()) {
                         FilterDropDown(
                             title = "原始值对照应用：${compareApp?.label ?: "选择应用"}",
@@ -2185,6 +2200,9 @@ private fun PrivacySettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Text("设备序列号：${originalValues["serial"] ?: "系统未提供"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val subscriptionIds = originalValues.keys.mapNotNull { key ->
                         Regex("subscription_(\\d+)_slot").matchEntire(key)?.groupValues?.get(1)?.toIntOrNull()
                     }.sorted()
@@ -2218,21 +2236,10 @@ private fun PrivacySettingsScreen(
                             userOriginal != null -> "用户空间原始值"
                             else -> "system_server 读取值"
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(label, style = MaterialTheme.typography.labelLarge)
-                            OutlinedTextField(
-                                value = values[key].orEmpty(),
-                                onValueChange = { value ->
-                                    values = values.toMutableMap().apply {
-                                        if (value.isBlank()) remove(key) else put(key, value)
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("需要修改为（留空保持实际值）") },
-                                singleLine = true
-                            )
                             Text(
-                                "实际值 · $originalSource：${original ?: "暂未读取或系统未提供"}",
+                                "$originalSource：${original ?: "暂未读取或系统未提供"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
