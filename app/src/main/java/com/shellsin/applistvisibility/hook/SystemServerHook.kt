@@ -1590,7 +1590,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 hasForegroundService = process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE } == true
             )
             if (FeaturePolicyEngine.shouldRunTaskRemovalCleanup(cfg, state)) {
-                forceStopPackage(pkg, userId, "Thanox task removal")
+                forceStopPackage(pkg, userId)
                 log(Log.INFO, "Task-removal cleanup requested for $pkg user=$userId")
             }
         }.onFailure { log(Log.WARN, "Task-removal cleanup failed safely: $it") }
@@ -1614,7 +1614,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         method.invoke(context, intent, userHandle)
     }
 
-    private fun forceStopPackage(packageName: String, userId: Int, reason: String) {
+    private fun forceStopPackage(packageName: String, userId: Int) {
         val service = Class.forName("android.app.ActivityManager")
             .getDeclaredMethod("getService").apply { isAccessible = true }.invoke(null)
             ?: error("ActivityManager service unavailable")
@@ -1720,7 +1720,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         hasForegroundService = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
                     )
                     if (FeaturePolicyEngine.shouldRunScreenOffCleanup(cfg, state)) {
-                        forceStopPackage(pkg, userId, "Thanox screen-off cleanup")
+                        forceStopPackage(pkg, userId)
                         cleaned++
                     }
                 }
