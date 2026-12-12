@@ -905,13 +905,32 @@ private fun PermissionOperationsScreen(
                         val currentMode = configured ?: runCatching {
                             appOpsManager?.checkOpNoThrow(op.name, app.uid, app.packageName) ?: 3
                         }.getOrDefault(3)
-                        val modeLabels = listOf(
-                            0 to "允许",
-                            4 to "仅使用期间允许",
-                            1 to "忽略",
-                            2 to "拒绝",
-                            3 to "默认"
-                        )
+                        val requestedPermissions = remember(app.packageName) {
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                context.packageManager.getPackageInfo(
+                                    app.packageName,
+                                    PackageManager.GET_PERMISSIONS
+                                ).requestedPermissions.orEmpty().toSet()
+                            }.getOrDefault(emptySet())
+                        }
+                        val backgroundPermission = when (op.permission) {
+                            android.Manifest.permission.ACCESS_FINE_LOCATION,
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION ->
+                                "android.permission.ACCESS_BACKGROUND_LOCATION"
+                            "android.permission.BODY_SENSORS" ->
+                                "android.permission.BODY_SENSORS_BACKGROUND"
+                            else -> null
+                        }
+                        val supportsForeground = backgroundPermission != null &&
+                            backgroundPermission in requestedPermissions
+                        val modeLabels = buildList {
+                            add(0 to "允许")
+                            if (supportsForeground) add(4 to "仅使用期间允许")
+                            add(1 to "忽略")
+                            add(2 to "拒绝")
+                            add(3 to "默认")
+                        }
                         var expanded by remember(app.packageName, op.code) { mutableStateOf(false) }
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1049,7 +1068,7 @@ internal fun SkipOption(title: String, checked: Boolean, onChecked: (Boolean) ->
     }
 }
 
-private data class AppOpItem(val code: Int, val name: String)
+private data class AppOpItem(val code: Int, val name: String, val permission: String)
 
 private fun declaredAppOps(context: android.content.Context, packageName: String): List<AppOpItem> {
     return runCatching {
@@ -1065,7 +1084,7 @@ private fun declaredAppOps(context: android.content.Context, packageName: String
             val opName = permissionToOp.invoke(null, permission) as? String ?: return@mapNotNull null
             val rawCode = (strOpToOp.invoke(null, opName) as? Number)?.toInt() ?: return@mapNotNull null
             val switchCode = (opToSwitch.invoke(null, rawCode) as? Number)?.toInt() ?: rawCode
-            AppOpItem(switchCode, opName)
+            AppOpItem(switchCode, opName, permission)
         }.distinctBy { it.code }.sortedBy { it.code }
     }.getOrDefault(emptyList())
 }
