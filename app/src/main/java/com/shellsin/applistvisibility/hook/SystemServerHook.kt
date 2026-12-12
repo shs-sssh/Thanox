@@ -2,6 +2,12 @@ package com.shellsin.applistvisibility.hook
 
 import android.database.ContentObserver
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.app.ActivityManager
+import android.app.NotificationManager
+import android.media.AudioManager
 import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Binder
@@ -30,6 +36,8 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val lastLoggedCaller = AtomicReference<String?>(null)
     @Volatile private var installed = false
     @Volatile private var configLoaded = false
+    private val cleanupHandler = Handler(Looper.getMainLooper())
+    @Volatile private var cleanupRunnable: Runnable? = null
     @Volatile private var featureConfigLoaded = false
     private var systemApps: Set<String> = emptySet()
 
@@ -52,6 +60,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         installPlatformCompatHook(loader, context)
         registerConfigObserver(context)
         registerFeatureConfigObserver(context)
+        registerBackgroundCleanupReceiver(context)
         installed = true
         reportHookStatus(context, true)
         log(Log.INFO, "System-server hooks installed")
@@ -358,6 +367,85 @@ internal class SystemServerHook(private val module: XposedModule) {
         val home = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName.orEmpty()
         home.isNotBlank() && context.packageManager.getPackageUid(home, 0) == uid
     }.getOrDefault(false)
+
+
+    private fun registerBackgroundCleanupReceiver(context: Context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiveContext: Context, intent: Intent) {
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        cleanupRunnable?.let(cleanupHandler::removeCallbacks)
+                        val cfg = currentFeatureConfig(context)
+                        if (cfg.backgroundRunningEnabled) {
+                            val work = Runnable { runBackgroundCleanup(context) }
+                            cleanupRunnable = work
+                            cleanupHandler.postDelayed(work, cfg.backgroundRunningDelayMs)
+                            log(Log.INFO, "Screen-off cleanup scheduled in ${cfg.backgroundRunningDelayMs}ms")
+                        }
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        cleanupRunnable?.let(cleanupHandler::removeCallbacks)
+                        cleanupRunnable = null
+                    }
+                }
+            }
+        }
+        runCatching {
+            context.registerReceiver(receiver, IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            })
+        }.onFailure { log(Log.WARN, "Unable to register screen state receiver: $it") }
+    }
+
+    private fun runBackgroundCleanup(context: Context) {
+        val cfg = currentFeatureConfig(context)
+        if (!cfg.backgroundRunningEnabled) return
+        runCatching {
+            val activityManager = context.getSystemService(ActivityManager::class.java) ?: return
+            val notifications = runCatching {
+                context.getSystemService(NotificationManager::class.java)?.activeNotifications
+                    ?.mapTo(hashSetOf()) { it.packageName }.orEmpty()
+            }.getOrDefault(emptySet())
+            val recent = runCatching {
+                @Suppress("DEPRECATION")
+                activityManager.getRecentTasks(200, 0).mapNotNullTo(hashSetOf()) {
+                    it.baseIntent?.component?.packageName ?: it.baseIntent?.getPackage()
+                }
+            }.getOrDefault(emptySet())
+            val audioUids = activePlaybackUids(context)
+            val processes = activityManager.runningAppProcesses.orEmpty()
+            var cleaned = 0
+            processes.filter { it.uid >= 10_000 }.forEach { process ->
+                val userId = android.os.UserHandle.getUserId(process.uid)
+                process.pkgList.orEmpty().forEach { pkg ->
+                    val state = FeaturePolicyEngine.CleanupContext(
+                        packageRef = PackageUser(pkg, userId),
+                        isForeground = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE,
+                        hasAudioFocus = process.uid in audioUids,
+                        hasNotification = pkg in notifications,
+                        hasRecentTask = pkg in recent,
+                        isSystemOrCritical = process.uid < 10_000,
+                        hasForegroundService = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+                    )
+                    if (FeaturePolicyEngine.shouldRunScreenOffCleanup(cfg, state)) {
+                        activityManager.killBackgroundProcesses(pkg)
+                        cleaned++
+                    }
+                }
+            }
+            log(Log.INFO, "Screen-off cleanup pass finished; packages requested=$cleaned")
+        }.onFailure { log(Log.ERROR, "Screen-off cleanup failed safely: $it") }
+    }
+
+    private fun activePlaybackUids(context: Context): Set<Int> = runCatching {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return emptySet()
+        val configs = audio.javaClass.getMethod("getActivePlaybackConfigurations").invoke(audio) as? List<*>
+            ?: return emptySet()
+        configs.mapNotNullTo(hashSetOf()) { item ->
+            item?.javaClass?.getMethod("getClientUid")?.invoke(item) as? Int
+        }
+    }.getOrDefault(emptySet())
 
     private fun registerFeatureConfigObserver(context: Context) {
         runCatching {
