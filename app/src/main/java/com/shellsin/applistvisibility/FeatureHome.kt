@@ -2048,6 +2048,12 @@ private fun PrivacySettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    val boundApps = selectedPackages.map { key ->
+                        apps.firstOrNull { it.key == key }?.let { "${it.label}（空间 ${it.userId}）" } ?: key
+                    }
+                    if (boundApps.isNotEmpty()) {
+                        Text("绑定应用：${boundApps.joinToString("、")}", style = MaterialTheme.typography.bodySmall)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("显示隐匿访问通知", Modifier.weight(1f))
                         Switch(showN, onCheckedChange = { showN = it })
