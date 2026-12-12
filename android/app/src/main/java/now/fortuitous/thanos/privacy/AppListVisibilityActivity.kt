@@ -790,7 +790,6 @@ private fun SettingsPage(
     hookActive: Boolean,
     onConfigChange: (AppVisibilityConfig) -> Unit
 ) {
-    var maxLogSize by remember(config.maxLogSize) { mutableStateOf(config.maxLogSize.toString()) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("框架状态：${if (hookActive) "已启用" else "未启用"}")
         Text("累计过滤次数：$filterCount")
@@ -817,17 +816,16 @@ private fun SettingsPage(
                 )
             }
         }
-        OutlinedTextField(
-            value = maxLogSize,
-            onValueChange = { value -> maxLogSize = value.filter(Char::isDigit).take(4) },
-            label = { Text("日志最大容量（KB，64–4096）") },
-            singleLine = true
-        )
-        TextButton(onClick = {
-            val size = maxLogSize.toIntOrNull()?.coerceIn(64, 4096) ?: 512
-            maxLogSize = size.toString()
-            onConfigChange(config.copy(maxLogSize = size))
-        }) { Text("保存日志设置") }
+        Text("日志最大容量")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(256, 512, 1024).forEach { size ->
+                FilterChip(
+                    selected = config.maxLogSize == size,
+                    onClick = { onConfigChange(config.copy(maxLogSize = size)) },
+                    label = { Text(if (size == 1024) "1M" else "${size}K") }
+                )
+            }
+        }
         Text("配置通过 Thanox PrefManager 保存，并实时同步到 system_server。")
     }
 }
