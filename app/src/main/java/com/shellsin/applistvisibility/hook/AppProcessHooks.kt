@@ -1,6 +1,13 @@
 package com.shellsin.applistvisibility.hook
 
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
+import android.app.Activity
+import android.app.NotificationManager
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.ServiceConnection
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import android.util.Log
@@ -9,6 +16,9 @@ import com.shellsin.applistvisibility.ThanoxFeatureConfig
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Method
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 internal class AppProcessHooks(
     private val module: XposedModule,
@@ -16,10 +26,96 @@ internal class AppProcessHooks(
     private val config: ThanoxFeatureConfig
 ) {
     private val processStart = SystemClock.elapsedRealtime()
+    private val activeActivities = AtomicInteger(0)
+    private val serviceBindings = Collections.synchronizedMap(IdentityHashMap<ServiceConnection, Context>())
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var pendingUnbind: Runnable? = null
 
     fun install(loader: ClassLoader) {
         if (config.sensorOffEnabled && packageName in config.sensorModes) installSensorHooks(loader)
         if (config.privacyEnabled && packageName in config.identityProfileByPackage) installIdentityHooks(loader)
+        if (config.smartStandbyEnabled && config.standbyUnbindServices && packageName in config.smartStandbyPackages) installSmartStandbyHooks(loader)
+    }
+
+
+    private fun installSmartStandbyHooks(loader: ClassLoader) {
+        runCatching {
+            val contextWrapper = loader.loadClass(ContextWrapper::class.java.name)
+            contextWrapper.declaredMethods.filter { method ->
+                method.name == "bindService" && method.returnType == Boolean::class.javaPrimitiveType &&
+                    method.parameterTypes.any { ServiceConnection::class.java.isAssignableFrom(it) }
+            }.forEach { method ->
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        if (result == true) {
+                            val connection = chain.args.firstOrNull { it is ServiceConnection } as? ServiceConnection
+                            val context = chain.thisObject as? Context
+                            if (connection != null && context != null) serviceBindings[connection] = context
+                        }
+                        result
+                    }
+            }
+            contextWrapper.declaredMethods.filter { method ->
+                method.name == "unbindService" &&
+                    method.parameterTypes.any { ServiceConnection::class.java.isAssignableFrom(it) }
+            }.forEach { method ->
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        (chain.args.firstOrNull { it is ServiceConnection } as? ServiceConnection)?.let(serviceBindings::remove)
+                        result
+                    }
+            }
+
+            val activity = loader.loadClass(Activity::class.java.name)
+            activity.declaredMethods.filter { it.name == "onStart" && it.parameterTypes.isEmpty() }
+                .forEach { method ->
+                    module.hook(method).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
+                        val result = chain.proceed()
+                        activeActivities.incrementAndGet()
+                        pendingUnbind?.let(mainHandler::removeCallbacks)
+                        pendingUnbind = null
+                        result
+                    }
+                }
+            activity.declaredMethods.filter { it.name == "onStop" && it.parameterTypes.isEmpty() }
+                .forEach { method ->
+                    module.hook(method).setExceptionMode(ExceptionMode.PROTECTIVE).intercept { chain ->
+                        val result = chain.proceed()
+                        val remaining = activeActivities.updateAndGet { (it - 1).coerceAtLeast(0) }
+                        if (remaining == 0) {
+                            val work = Runnable { unbindStandbyServices() }
+                            pendingUnbind = work
+                            mainHandler.postDelayed(work, 1_000L)
+                        }
+                        result
+                    }
+                }
+            log(Log.INFO, "Smart-standby service unbind hooks installed for $packageName")
+        }.onFailure { log(Log.WARN, "Smart-standby service unbind hooks unavailable: $it") }
+    }
+
+    private fun unbindStandbyServices() {
+        if (activeActivities.get() != 0 || serviceBindings.isEmpty()) return
+        val entries = synchronized(serviceBindings) { serviceBindings.entries.map { it.key to it.value } }
+        val context = entries.firstOrNull()?.second?.applicationContext ?: return
+        if (config.standbyBypassNotifications) {
+            val hasNotifications = runCatching {
+                context.getSystemService(NotificationManager::class.java)?.activeNotifications?.isNotEmpty() == true
+            }.getOrDefault(true)
+            if (hasNotifications) return
+        }
+        var count = 0
+        entries.forEach { (connection, boundContext) ->
+            runCatching {
+                boundContext.unbindService(connection)
+                count++
+            }.onFailure { serviceBindings.remove(connection) }
+        }
+        log(Log.INFO, "Smart standby unbound $count service connections for $packageName")
     }
 
     private fun installSensorHooks(loader: ClassLoader) {
