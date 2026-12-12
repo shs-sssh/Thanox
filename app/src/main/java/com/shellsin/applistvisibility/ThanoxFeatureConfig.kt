@@ -29,6 +29,7 @@ data class ThanoxFeatureConfig(
     val backgroundStartBlocked: Set<String> = emptySet(),
     val backgroundStartAllowed: Set<String> = emptySet(),
     val backgroundStartRules: List<String> = emptyList(),
+    val backgroundStartDisabledRules: Set<String> = emptySet(),
     val backgroundRunningEnabled: Boolean = false,
     val backgroundRunningKeep: Set<String> = emptySet(),
     val backgroundRunningCleanup: Set<String> = emptySet(),
@@ -66,14 +67,12 @@ data class ThanoxFeatureConfig(
         ShortcutRule("com.xunmeng.pinduoduo", setOf("现金可提现", "好礼免费拿"), emptySet()),
         ShortcutRule("me.ele", setOf("清理缓存", "桌面组件中心", "我的红包"), emptySet())
     ),
-    val sensorOffEnabled: Boolean = false,
-    val sensorModes: Map<String, Int> = emptyMap(),
     val privacyEnabled: Boolean = false,
     val identityProfiles: List<IdentityProfile> = emptyList(),
     val identityProfileByPackage: Map<String, String> = emptyMap(),
     val appListVisibility: VisibilityConfig = VisibilityConfig()
 ) {
-    companion object { const val CURRENT_VERSION = 1 }
+    companion object { const val CURRENT_VERSION = 2 }
 }
 
 object ThanoxFeatureConfigCodec {
@@ -125,6 +124,7 @@ object ThanoxFeatureConfigCodec {
                 backgroundStartBlocked = o.optJSONArray("backgroundStartBlocked").strings().userScoped(),
                 backgroundStartAllowed = o.optJSONArray("backgroundStartAllowed").strings().userScoped(),
                 backgroundStartRules = o.optJSONArray("backgroundStartRules").stringList(),
+                backgroundStartDisabledRules = o.optJSONArray("backgroundStartDisabledRules").strings(),
                 backgroundRunningEnabled = o.optBoolean("backgroundRunningEnabled", defaults.backgroundRunningEnabled),
                 backgroundRunningKeep = o.optJSONArray("backgroundRunningKeep").strings().userScoped(),
                 backgroundRunningCleanup = o.optJSONArray("backgroundRunningCleanup").strings().userScoped(),
@@ -159,8 +159,6 @@ object ThanoxFeatureConfigCodec {
                     o.optJSONArray("shortcutCommonRegexes").strings()
                 } else defaults.shortcutCommonRegexes,
                 shortcutRules = if (o.has("shortcutRules")) shortcuts else defaults.shortcutRules,
-                sensorOffEnabled = o.optBoolean("sensorOffEnabled", defaults.sensorOffEnabled),
-                sensorModes = o.optJSONObject("sensorModes").intMap().userScoped(),
                 privacyEnabled = o.optBoolean("privacyEnabled", defaults.privacyEnabled),
                 identityProfiles = profiles,
                 identityProfileByPackage = o.optJSONObject("identityProfileByPackage").stringMap().userScoped(),
@@ -176,6 +174,7 @@ object ThanoxFeatureConfigCodec {
             .put("backgroundStartBlocked", c.backgroundStartBlocked.toJson())
             .put("backgroundStartAllowed", c.backgroundStartAllowed.toJson())
             .put("backgroundStartRules", c.backgroundStartRules.toJsonArray())
+            .put("backgroundStartDisabledRules", c.backgroundStartDisabledRules.toJson())
             .put("backgroundRunningEnabled", c.backgroundRunningEnabled)
             .put("backgroundRunningKeep", c.backgroundRunningKeep.toJson())
             .put("backgroundRunningCleanup", c.backgroundRunningCleanup.toJson())
@@ -205,8 +204,6 @@ object ThanoxFeatureConfigCodec {
             .put("shortcutPackages", c.shortcutPackages.toJson())
             .put("shortcutCommonLabels", c.shortcutCommonLabels.toJson())
             .put("shortcutCommonRegexes", c.shortcutCommonRegexes.toJson())
-            .put("sensorOffEnabled", c.sensorOffEnabled)
-            .put("sensorModes", JSONObject().apply { c.sensorModes.forEach { (k, v) -> put(k, v) } })
             .put("privacyEnabled", c.privacyEnabled)
             .put("identityProfileByPackage", JSONObject().apply { c.identityProfileByPackage.forEach { (k, v) -> put(k, v) } })
             .put("appListVisibility", JSONObject(VisibilityConfigCodec.encode(c.appListVisibility)))
