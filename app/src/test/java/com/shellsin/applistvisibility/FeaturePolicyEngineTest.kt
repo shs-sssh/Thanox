@@ -64,8 +64,9 @@ class FeaturePolicyEngineTest {
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
             config.copy(backgroundStartBlocked = emptySet()), app, true, false
         ))
-        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
-            config.copy(backgroundStartRules = listOf("ALLOW trusted.caller example.app")), app, true, false
+        assertTrue(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
+            config.copy(smartStandbyEnabled = true, standbyBlockServiceRestart = true, smartStandbyPackages = setOf(app.key)),
+            app, true, false
         ))
     }
 
