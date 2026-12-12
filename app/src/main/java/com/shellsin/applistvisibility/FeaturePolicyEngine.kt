@@ -51,18 +51,18 @@ object FeaturePolicyEngine {
         if (!request.targetComponentEnabled || request.targetInSmartStandby) return true
         if (key in config.backgroundStartBlocked || request.target.packageName in config.backgroundStartBlocked) return true
 
-        val caller = request.callerPackage ?: request.callerPackages.firstOrNull().orEmpty()
+        val callerPackages = request.callerPackages + listOfNotNull(request.callerPackage)
         val rule = config.backgroundStartRules.firstNotNullOfOrNull { raw ->
             val parts = raw.trim().split(Regex("\\s+"))
             if (parts.size != 3) return@firstNotNullOfOrNull null
             val action = parts[0].uppercase()
             if (action != "ALLOW" && action != "DENY") return@firstNotNullOfOrNull null
-            val fromMatches = parts[1] == "*" || parts[1] == caller ||
-                (parts[1] == "THIS" && caller == request.target.packageName) ||
+            val fromMatches = parts[1] == "*" || parts[1] in callerPackages ||
+                (parts[1] == "THIS" && request.target.packageName in callerPackages) ||
                 (parts[1] == "SHELL" && request.callerUid == 2000) ||
                 (parts[1] == "ROOT" && request.callerUid == 0)
             val toMatches = parts[2] == "*" || parts[2] == request.target.packageName ||
-                (parts[2] == "THIS" && caller == request.target.packageName)
+                (parts[2] == "THIS" && request.target.packageName in callerPackages)
             if (fromMatches && toMatches) action else null
         }
         return rule == "DENY"
