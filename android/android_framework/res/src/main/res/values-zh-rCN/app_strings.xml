@@ -1061,6 +1061,9 @@
     <string name="wakelock_view_held_only">只看持有中</string>
     <string name="wakelock_count">%s个唤醒锁</string>
 
+    <string name="feature_title_app_list_visibility">隐藏应用</string>
+    <string name="feature_summary_app_list_visibility">按应用规则隐藏 PackageManager 应用列表查询结果</string>
+
     <string name="feature_title_app_lock">应用锁</string>
     <string name="feature_summary_app_lock">使用密码锁定应用界面</string>
 
