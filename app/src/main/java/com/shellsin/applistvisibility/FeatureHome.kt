@@ -1772,8 +1772,7 @@ private fun PrivacySettingsScreen(
     var compareAppKey by remember { mutableStateOf("") }
 
     val fields = listOf(
-        "serial" to "设备序列号",
-        "device_id" to "Telephony Device ID",
+        "device_id" to "Device ID（旧版接口）",
         "android_id" to "Android ID",
         "line1_number" to "本机号码",
         "sim_serial" to "SIM 卡序列号",
@@ -1963,6 +1962,9 @@ private fun PrivacySettingsScreen(
                         Text("显示隐匿访问通知", Modifier.weight(1f))
                         Switch(showN, onCheckedChange = { showN = it })
                     }
+                    Text("设备序列号（原版只读，不作为伪装字段）：${originalValues["serial"] ?: "系统未提供"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("本机实际读取值与伪装值对照", style = MaterialTheme.typography.titleMedium)
                     if (compareOptions.isNotEmpty()) {
                         FilterDropDown(
@@ -1977,6 +1979,26 @@ private fun PrivacySettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    val subscriptionIds = originalValues.keys.mapNotNull { key ->
+                        Regex("subscription_(\\d+)_slot").matchEntire(key)?.groupValues?.get(1)?.toIntOrNull()
+                    }.sorted()
+                    if (subscriptionIds.isNotEmpty()) {
+                        Text("SIM 卡与网络原始参数", style = MaterialTheme.typography.titleMedium)
+                        subscriptionIds.forEach { subId ->
+                            val slot = originalValues["subscription_${subId}_slot"]?.toIntOrNull() ?: -1
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("卡槽 ${slot + 1} · Subscription ID $subId", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    "SIM：${originalValues["subscription_${subId}_sim_operator_name"].orEmpty()} / ${originalValues["subscription_${subId}_sim_operator"].orEmpty()} · ${originalValues["subscription_${subId}_sim_country_iso"].orEmpty()}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    "网络：${originalValues["subscription_${subId}_network_operator_name"].orEmpty()} / ${originalValues["subscription_${subId}_network_operator"].orEmpty()} · ${originalValues["subscription_${subId}_network_country_iso"].orEmpty()}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
                     }
                     fields.forEach { (key, label) ->
                         val appOriginal = compareApp?.let {
