@@ -496,7 +496,8 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
     fun isPackageEnabled(pkg: String): Boolean = when (entry) {
         FeatureEntry.BACKGROUND_START -> pkg !in config.backgroundStartBlocked &&
             "${apps.firstOrNull { it.packageName == pkg }?.uid?.div(100_000) ?: 0}:$pkg" !in config.backgroundStartBlocked
-        FeatureEntry.BACKGROUND_RUNNING -> pkg in config.backgroundRunningKeep
+        FeatureEntry.BACKGROUND_RUNNING -> pkg !in config.backgroundRunningCleanup &&
+            pkg !in config.backgroundRunningKeep
         FeatureEntry.TASK_CLEANUP -> pkg in config.taskCleanupPackages
         FeatureEntry.PERMISSIONS -> pkg in config.appOps
         FeatureEntry.SMART_STANDBY -> pkg in config.smartStandbyPackages
@@ -525,7 +526,8 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
             backgroundStartAllowed = if (enabled) base.backgroundStartAllowed + pkg else base.backgroundStartAllowed - pkg
         )
         FeatureEntry.BACKGROUND_RUNNING -> base.copy(
-            backgroundRunningKeep = if (enabled) base.backgroundRunningKeep + pkg else base.backgroundRunningKeep - pkg
+            backgroundRunningCleanup = if (enabled) base.backgroundRunningCleanup - pkg else base.backgroundRunningCleanup + pkg,
+            backgroundRunningKeep = base.backgroundRunningKeep - pkg
         )
         FeatureEntry.TASK_CLEANUP -> base.copy(
             taskCleanupPackages = if (enabled) base.taskCleanupPackages + pkg else base.taskCleanupPackages - pkg
@@ -1272,7 +1274,7 @@ internal fun featureAppStatus(entry: FeatureEntry, app: HomeApp, config: ThanoxF
             pkg in config.backgroundStartAllowed || "${app.uid / 100_000}:$pkg" in config.backgroundStartAllowed -> "显式允许"
             else -> "默认允许"
         }
-        FeatureEntry.BACKGROUND_RUNNING -> if (pkg in config.backgroundRunningKeep) "后台保留" else "按息屏规则处理"
+        FeatureEntry.BACKGROUND_RUNNING -> if (pkg in config.backgroundRunningCleanup) "息屏清理" else "允许后台运行"
         FeatureEntry.TASK_CLEANUP -> if (pkg in config.taskCleanupPackages) "移除任务后清理" else "未加入清理名单"
         FeatureEntry.PERMISSIONS -> "${config.appOps[pkg]?.size ?: 0} 条权限策略"
         FeatureEntry.SMART_STANDBY -> if (pkg in config.smartStandbyPackages) "已加入乖巧模式" else "未启用"
@@ -1466,14 +1468,22 @@ private fun AppFeatureDetailScreen(
                     }
                 }
                 FeatureEntry.BACKGROUND_RUNNING -> {
-                    val keep = app.packageName in config.backgroundRunningKeep
+                    val allowed = app.packageName !in config.backgroundRunningCleanup &&
+                        app.packageName !in config.backgroundRunningKeep
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("加入息屏保留名单", Modifier.weight(1f))
-                        Switch(keep, onCheckedChange = {
-                            update(config.copy(backgroundRunningKeep = toggleSet(config.backgroundRunningKeep, it)))
+                        Text("允许后台运行", Modifier.weight(1f))
+                        Switch(allowed, onCheckedChange = { keepAllowed ->
+                            update(config.copy(
+                                backgroundRunningCleanup = if (keepAllowed) {
+                                    config.backgroundRunningCleanup - app.packageName
+                                } else {
+                                    config.backgroundRunningCleanup + app.packageName
+                                },
+                                backgroundRunningKeep = config.backgroundRunningKeep - app.packageName
+                            ))
                         })
                     }
-                    Text("关闭开关后，该应用会按全局息屏清理条件处理。")
+                    Text("默认允许应用在后台运行。关闭后，该应用会在息屏延迟结束或一键加速时按清理规则处理。")
                 }
                 FeatureEntry.TASK_CLEANUP -> {
                     val selected = app.packageName in config.taskCleanupPackages
