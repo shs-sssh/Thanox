@@ -34,39 +34,41 @@ object FeaturePolicyEngine {
         val hasForegroundService: Boolean = false
     )
 
-    enum class SensorMode(val value: Int) { DEFAULT(0), ON_START(1), ALWAYS(2) }
-
     fun shouldBlockBackgroundStart(config: ThanoxFeatureConfig, request: StartRequest): Boolean {
         if (!config.backgroundStartEnabled || request.isExplicitUserLaunch) return false
         val shellOrRoot = request.callerUid == 0 || request.callerUid == 2000
         if (request.isSystemCaller && !shellOrRoot) return false
         if (request.targetIsSystemOrCritical || request.targetUid?.rem(100_000)?.let { it < 10_000 } == true) return false
         if (request.targetUid != null && request.targetUid == request.callerUid) return false
-        if (request.callerPackages.any { it in config.backgroundStartAllowed }) return false
-        if (request.targetIsForeground || request.targetProcessRunning ||
-            request.targetHasAccessibilityService || request.isDefaultIme || request.isDefaultSmsApp
+        if (request.targetIsForeground || request.targetHasAccessibilityService ||
+            request.isDefaultIme || request.isDefaultSmsApp
         ) return false
 
         val key = request.target.key
         if (key in config.backgroundStartAllowed || request.target.packageName in config.backgroundStartAllowed) return false
-        if (!request.targetComponentEnabled || request.targetInSmartStandby) return true
-        if (key in config.backgroundStartBlocked || request.target.packageName in config.backgroundStartBlocked) return true
+        if (request.targetInSmartStandby) return true
 
         val callerPackages = request.callerPackages + listOfNotNull(request.callerPackage)
-        val rule = config.backgroundStartRules.firstNotNullOfOrNull { raw ->
-            val parts = raw.trim().split(Regex("\\s+"))
-            if (parts.size != 3) return@firstNotNullOfOrNull null
-            val action = parts[0].uppercase()
-            if (action != "ALLOW" && action != "DENY") return@firstNotNullOfOrNull null
-            val fromMatches = parts[1] == "*" || parts[1] in callerPackages ||
-                (parts[1] == "THIS" && request.target.packageName in callerPackages) ||
-                (parts[1] == "SHELL" && request.callerUid == 2000) ||
-                (parts[1] == "ROOT" && request.callerUid == 0)
-            val toMatches = parts[2] == "*" || parts[2] == request.target.packageName ||
-                (parts[2] == "THIS" && request.target.packageName in callerPackages)
-            if (fromMatches && toMatches) action else null
+        val rule = config.backgroundStartRules.asSequence()
+            .filterNot { it in config.backgroundStartDisabledRules }
+            .firstNotNullOfOrNull { raw ->
+                val parts = raw.trim().split(Regex("\\s+"))
+                if (parts.size != 3) return@firstNotNullOfOrNull null
+                val action = parts[0].uppercase()
+                if (action != "ALLOW" && action != "DENY") return@firstNotNullOfOrNull null
+                val fromMatches = parts[1] == "*" || parts[1] in callerPackages ||
+                    (parts[1] == "THIS" && request.target.packageName in callerPackages) ||
+                    (parts[1] == "SHELL" && request.callerUid == 2000) ||
+                    (parts[1] == "ROOT" && request.callerUid == 0)
+                val toMatches = parts[2] == "*" || parts[2] == request.target.packageName ||
+                    (parts[2] == "THIS" && request.target.packageName in callerPackages)
+                if (fromMatches && toMatches) action else null
+            }
+        return when (rule) {
+            "ALLOW" -> false
+            "DENY" -> true
+            else -> key in config.backgroundStartBlocked || request.target.packageName in config.backgroundStartBlocked
         }
-        return rule == "DENY"
     }
 
     fun shouldBlockBackgroundProcessStart(
@@ -104,7 +106,7 @@ object FeaturePolicyEngine {
         if (!config.taskCleanupEnabled || app.isSystemOrCritical || app.hasForegroundService) return false
         val key = app.packageRef.key
         if (key !in config.taskCleanupPackages && app.packageRef.packageName !in config.taskCleanupPackages) return false
-        if (app.hasRecentTask) return false
+        if (app.isForeground || app.hasRecentTask) return false
         if (config.taskSkipNotifications && app.hasNotification) return false
         if (config.taskSkipAudioFocus && app.hasAudioFocus) return false
         if (config.taskSkipVpn && app.hasVpn) return false
@@ -167,26 +169,6 @@ object FeaturePolicyEngine {
         } ?: return false
         return appRule.exactLabels.any { it == text } ||
             appRule.labelRegexes.any { pattern -> safeRegex(pattern, text) }
-    }
-
-    fun shouldBlockSensor(config: ThanoxFeatureConfig, packageName: String, elapsedSinceStartMs: Long): Boolean =
-        shouldBlockSensor(config, packageName, 0, elapsedSinceStartMs)
-
-    fun shouldBlockSensor(
-        config: ThanoxFeatureConfig,
-        packageName: String,
-        userId: Int,
-        elapsedSinceStartMs: Long
-    ): Boolean {
-        if (!config.sensorOffEnabled) return false
-        val mode = config.sensorModes["$userId:$packageName"]
-            ?: config.sensorModes[packageName]
-            ?: SensorMode.DEFAULT.value
-        return when (mode) {
-            SensorMode.ON_START.value -> elapsedSinceStartMs in 0 until 6_000
-            SensorMode.ALWAYS.value -> true
-            else -> false
-        }
     }
 
     fun identityValue(
