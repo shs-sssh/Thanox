@@ -69,7 +69,49 @@ final class AppListVisibilityHook {
 
     private AppListVisibilityHook() {}
 
-    static void install() {
+    static void installWhenReady() {
+        try {
+            install();
+            return;
+        } catch (Throwable error) {
+            XposedRuntime.current().log(TAG + " initial install deferred: " + error);
+        }
+
+        ClassLoader loader = Thread.currentThread().getContextClassLoader();
+        if (loader == null) loader = ClassLoader.getSystemClassLoader();
+        try {
+            Class<?> systemServer = loader.loadClass("com.android.server.SystemServer");
+            int hooked = 0;
+            for (String methodName : new String[]{"startBootstrapServices", "startOtherServices"}) {
+                for (Method method : systemServer.getDeclaredMethods()) {
+                    if (!methodName.equals(method.getName())) continue;
+                    method.setAccessible(true);
+                    XposedRuntime.current().hookAfter(
+                            method,
+                            ExceptionModeCompat.PROTECTIVE,
+                            param -> {
+                                if (installed) return;
+                                try {
+                                    install();
+                                } catch (Throwable error) {
+                                    XposedRuntime.current().log(TAG + " deferred install failed after " + methodName + ": " + error);
+                                }
+                            }
+                    );
+                    hooked++;
+                }
+            }
+            if (hooked == 0) {
+                XposedRuntime.current().log(TAG + " no SystemServer startup methods found for deferred install");
+            } else {
+                XposedRuntime.current().log(TAG + " deferred install hooks registered: " + hooked);
+            }
+        } catch (Throwable error) {
+            XposedRuntime.current().log(TAG + " unable to register deferred install: " + error);
+        }
+    }
+
+    static synchronized void install() {
         if (installed) return;
         Context context = getSystemContext();
         if (context == null) throw new IllegalStateException("system context is unavailable");
