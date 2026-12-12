@@ -218,7 +218,7 @@ internal class AppProcessHooks(
                         .intercept { chain ->
                             val original = chain.proceed() as? String
                             val base = fields.getValue(method.name)
-                            val slot = resolveTelephonySlot(chain.thisObject, chain.args)
+                            val slot = resolveTelephonySlot(chain.thisObject, chain.args.toTypedArray())
                             val key = when (base) {
                                 "imei" -> "imei_${slot.coerceIn(0, 2)}"
                                 "meid" -> "meid_${slot.coerceIn(0, 2)}"
