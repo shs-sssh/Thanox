@@ -77,7 +77,11 @@ object FeaturePolicyEngine {
         if (!config.wakeLockEnabled || tag.isBlank()) return false
         val keys = listOf(packageRef.key, packageRef.packageName)
         return keys.asSequence().mapNotNull(config.wakeLockRules::get).flatten()
-            .any { it.blocked && it.tag == tag && it.flags == flags }
+            .any {
+                it.blocked &&
+                    (it.tag == "*" || it.tag == tag) &&
+                    (it.flags == -1 || it.flags == flags)
+            }
     }
 
     fun shouldRemoveDynamicShortcut(
