@@ -1197,7 +1197,7 @@ private fun PermissionOperationsScreen(
                                     val next = selectedForPermission.fold(config) { current, packageName ->
                                         val rows = current.appOps[packageName].orEmpty()
                                             .filterNot { it.op == op.code } + AppOpRule(op.code, mode)
-                                        current.copy(appOps = current.appOps + (packageName to rows))
+                                        current.copy(appOpsEnabled = true, appOps = current.appOps + (packageName to rows))
                                     }
                                     onSave(next)
                                     selectedForPermission = emptySet()
@@ -1269,7 +1269,7 @@ private fun PermissionOperationsScreen(
                                             onClick = {
                                                 val rows = config.appOps[app.packageName].orEmpty()
                                                     .filterNot { it.op == op.code } + AppOpRule(op.code, mode)
-                                                onSave(config.copy(appOps = config.appOps + (app.packageName to rows)))
+                                                onSave(config.copy(appOpsEnabled = true, appOps = config.appOps + (app.key to rows)))
                                                 expanded = false
                                             }
                                         )
