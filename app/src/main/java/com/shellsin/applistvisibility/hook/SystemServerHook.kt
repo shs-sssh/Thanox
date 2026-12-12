@@ -59,6 +59,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         installPackageVisibilityHook(loader, context)
         installBackgroundStartHooks(loader, context)
         installTaskRemovalHook(loader, context)
+        installWakeLockHook(loader, context)
         installArchivedPackageHook(loader, context)
         installPlatformCompatHook(loader, context)
         registerConfigObserver(context)
@@ -372,6 +373,49 @@ internal class SystemServerHook(private val module: XposedModule) {
     }.getOrDefault(false)
 
 
+
+
+    private fun installWakeLockHook(loader: ClassLoader, context: Context) {
+        runCatching {
+            val service = loader.loadClass("com.android.server.power.PowerManagerService")
+            val methods = service.declaredMethods.filter {
+                it.name == "acquireWakeLockInternal" && it.returnType == Void.TYPE &&
+                    it.parameterTypes.firstOrNull()?.name == "android.os.IBinder"
+            }
+            if (methods.isEmpty()) error("PowerManagerService.acquireWakeLockInternal not found")
+            methods.forEach { method ->
+                method.isAccessible = true
+                module.hook(method)
+                    .setPriority(XposedInterface.PRIORITY_HIGHEST)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val args = chain.args
+                        val modern = args.getOrNull(2) is Int && args.getOrNull(3) is String &&
+                            args.getOrNull(4) is String
+                        val flags = args.getOrNull(if (modern) 2 else 1) as? Int
+                        val tag = args.getOrNull(if (modern) 3 else 2) as? String
+                        val pkg = args.getOrNull(if (modern) 4 else 3) as? String
+                        val uid = args.getOrNull(if (modern) 7 else 6) as? Int
+                        val cfg = currentFeatureConfig(context)
+                        if (cfg.wakeLockEnabled && flags != null && !tag.isNullOrBlank() &&
+                            !pkg.isNullOrBlank() && uid != null &&
+                            FeaturePolicyEngine.isWakeLockBlocked(
+                                cfg,
+                                PackageUser(pkg, android.os.UserHandle.getUserId(uid)),
+                                tag,
+                                flags
+                            )
+                        ) {
+                            log(Log.INFO, "Blocked wake lock: package=$pkg tag=$tag flags=0x${flags.toString(16)}")
+                            null
+                        } else {
+                            chain.proceed()
+                        }
+                    }
+            }
+            log(Log.INFO, "Wake-lock acquisition hooks installed: ${methods.size}")
+        }.onFailure { log(Log.WARN, "Wake-lock hook unavailable: $it") }
+    }
 
     private fun installTaskRemovalHook(loader: ClassLoader, context: Context) {
         runCatching {
