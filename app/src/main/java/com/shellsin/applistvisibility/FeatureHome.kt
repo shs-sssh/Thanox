@@ -1160,7 +1160,7 @@ private fun PermissionOperationsScreen(
                     }
                 }
                 LazyColumn(Modifier.weight(1f)) {
-                    items(visibleAppsForOperation, key = { it.packageName }) { app ->
+                    items(visibleAppsForOperation, key = { it.key }) { app ->
                         val configured = config.appOps[app.packageName]
                             ?.firstOrNull { it.op == op.code }?.mode
                         val currentMode = configured ?: runCatching {
@@ -1504,8 +1504,8 @@ private fun AppFeatureDetailScreen(
                     }
                 }
                 FeatureEntry.BACKGROUND_RUNNING -> {
-                    val allowed = app.packageName !in config.backgroundRunningCleanup &&
-                        app.packageName !in config.backgroundRunningKeep
+                    val allowed = app.key !in config.backgroundRunningCleanup &&
+                        app.key !in config.backgroundRunningKeep
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("允许后台运行", Modifier.weight(1f))
                         Switch(allowed, onCheckedChange = { keepAllowed ->
@@ -1725,7 +1725,7 @@ private fun AppFeatureDetailScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(title, Modifier.weight(1f))
                             Switch(mode == value, onCheckedChange = { checked ->
-                                val next = if (checked) config.sensorModes + (app.packageName to value) else config.sensorModes - app.key
+                                val next = if (checked) config.sensorModes + (app.key to value) else config.sensorModes - app.key
                                 update(config.copy(sensorModes = next))
                             })
                         }
@@ -1853,7 +1853,7 @@ private fun PrivacySettingsScreen(
             identityProfileByPackage = mapping
         ))
         selectedPackages.forEach { pkg ->
-            ThanoxRemoteConfig.requestScope(pkg) { _, result ->
+            ThanoxRemoteConfig.requestScope(pkg.substringAfter(':')) { _, result ->
                 message = if (result.isNotBlank()) result else "作用域请求已提交"
             }
         }
@@ -1994,31 +1994,32 @@ private fun PrivacySettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox(
-                        checked = visibleApps.isNotEmpty() && visibleApps.all { it.packageName in selectedPackages },
+                        checked = visibleApps.isNotEmpty() && visibleApps.all { it.key in selectedPackages },
                         onCheckedChange = { checked ->
-                            val visible = visibleApps.map { it.packageName }.toSet()
+                            val visible = visibleApps.map { it.key }.toSet()
                             selectedPackages = if (checked) selectedPackages + visible else selectedPackages - visible
                         }
                     )
                     Text("全选当前列表（${visibleApps.size}）")
                 }
                 LazyColumn(Modifier.weight(1f)) {
-                    items(visibleApps, key = { it.packageName }) { app ->
+                    items(visibleApps, key = { it.key }) { app ->
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(
-                                checked = app.packageName in selectedPackages,
+                                checked = app.key in selectedPackages,
                                 onCheckedChange = { checked ->
-                                    selectedPackages = if (checked) selectedPackages + app.packageName
-                                        else selectedPackages - app.packageName
+                                    selectedPackages = if (checked) selectedPackages + app.key
+                                        else selectedPackages - app.key
                                 }
                             )
                             Column(Modifier.weight(1f)) {
                                 Text(app.label)
                                 Text(app.packageName, style = MaterialTheme.typography.bodySmall)
-                                val observedAndroidId = originalValues["${app.uid / 100_000}:${app.packageName}:android_id"]
+                                Text("用户空间：${app.userId}", style = MaterialTheme.typography.labelSmall)
+                                val observedAndroidId = originalValues["${app.userId}:${app.packageName}:android_id"]
                                 Text(
                                     if (observedAndroidId != null) "已读取该应用原始 Android ID"
                                     else "尚未采集应用级 Android ID（应用读取后自动记录）",
@@ -2105,7 +2106,7 @@ private fun AllAppsScreen(onBack: () -> Unit) {
                 )
             }
             LazyColumn(Modifier.weight(1f)) {
-                items(visibleApps, key = { it.packageName }) { app ->
+                items(visibleApps, key = { it.key }) { app ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
