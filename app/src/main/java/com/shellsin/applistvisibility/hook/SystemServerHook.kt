@@ -46,6 +46,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val wakeLockObservations = LinkedHashMap<String, WakeLockObservation>()
     private val wakeLockTokens = java.util.IdentityHashMap<IBinder, String>()
     private val wakeLockHistorySeeded = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var activeServicesInstance: Any? = null
     @Volatile private var wakeLockSnapshotPending = false
     private val lastLoggedCaller = AtomicReference<String?>(null)
     @Volatile private var installed = false
@@ -91,6 +92,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             "wake lock" to { installWakeLockHook(loader, context) },
             "AppOps" to { installAppOpsHook(loader, context) },
             "dynamic shortcuts" to { installShortcutHooks(loader, context) },
+            "ActiveServices instance capture" to { installActiveServicesCapture(loader) },
             "smart standby" to { installSmartStandbyHook(loader, context) },
             "standby service restart" to { installStandbyServiceRestartHook(loader, context) },
             "archived packages" to { installArchivedPackageHook(loader, context) },
@@ -798,6 +800,82 @@ internal class SystemServerHook(private val module: XposedModule) {
             if (userId == 0) context.packageManager.resolveService(intent, 0)?.serviceInfo?.packageName
             else throw IllegalStateException("Cannot resolve service for user $userId")
         }.getOrNull()
+
+    private fun installActiveServicesCapture(loader: ClassLoader) {
+        val type = loader.loadClass("com.android.server.am.ActiveServices")
+        val constructors = type.declaredConstructors
+        if (constructors.isEmpty()) error("ActiveServices constructors unavailable")
+        constructors.forEach { constructor ->
+            constructor.isAccessible = true
+            module.hook(constructor)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    activeServicesInstance = chain.thisObject
+                    log(Log.INFO, "Captured ActiveServices instance for system-side service unbinding")
+                    result
+                }
+        }
+    }
+
+    private fun unbindClientServiceConnections(packageName: String, userId: Int): Int {
+        val activeServices = activeServicesInstance ?: error("ActiveServices instance not captured")
+        val amField = generateSequence(activeServices.javaClass as Class<*>?) { it.superclass }
+            .mapNotNull { runCatching { it.getDeclaredField("mAm") }.getOrNull() }
+            .firstOrNull() ?: error("ActiveServices.mAm unavailable")
+        amField.isAccessible = true
+        val am = amField.get(activeServices) ?: error("ActivityManagerService unavailable")
+
+        val connectionsField = generateSequence(activeServices.javaClass as Class<*>?) { it.superclass }
+            .mapNotNull { runCatching { it.getDeclaredField("mServiceConnections") }.getOrNull() }
+            .firstOrNull() ?: error("ActiveServices.mServiceConnections unavailable")
+        connectionsField.isAccessible = true
+        val connectionMap = connectionsField.get(activeServices) as? Map<*, *>
+            ?: error("ActiveServices.mServiceConnections is not a map")
+
+        val unbind = generateSequence(activeServices.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull {
+                it.name == "unbindServiceLocked" && it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0].name == "android.app.IServiceConnection"
+            }?.apply { isAccessible = true }
+            ?: error("ActiveServices.unbindServiceLocked(IServiceConnection) unavailable")
+
+        val connections = connectionMap.values.flatMap { value ->
+            (value as? Iterable<*>)?.filterNotNull().orEmpty()
+        }
+        val targets = connections.filter { record ->
+            val recordUid = runCatching {
+                record.javaClass.getDeclaredField("clientUid").apply { isAccessible = true }
+                    .getInt(record)
+            }.getOrNull()
+            val clientPackage = runCatching {
+                record.javaClass.getDeclaredField("clientPackageName").apply { isAccessible = true }
+                    .get(record) as? String
+            }.getOrNull()
+            recordUid?.let { userIdFromUid(it) == userId } == true && clientPackage == packageName
+        }
+        val serviceConnections = targets.mapNotNull { record ->
+            runCatching {
+                record.javaClass.getDeclaredField("conn").apply { isAccessible = true }.get(record)
+            }.getOrNull()
+        }.distinctBy { connection ->
+            runCatching {
+                connection.javaClass.getMethod("asBinder").invoke(connection)
+            }.getOrNull() ?: connection
+        }
+
+        var count = 0
+        synchronized(am) {
+            serviceConnections.forEach { connection ->
+                runCatching {
+                    unbind.invoke(activeServices, connection)
+                    count++
+                }.onFailure { log(Log.WARN, "Unable to unbind service connection for $packageName user=$userId: $it") }
+            }
+        }
+        return count
+    }
 
     private fun installSmartStandbyHook(loader: ClassLoader, context: Context) {
         runCatching {
