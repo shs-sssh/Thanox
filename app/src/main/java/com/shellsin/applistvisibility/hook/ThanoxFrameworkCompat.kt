@@ -1,5 +1,10 @@
 package com.shellsin.applistvisibility.hook
 
+import github.tornaco.android.thanos.services.patch.common.LocalServices
+import github.tornaco.android.thanos.services.patch.common.LocalServicesHelper
+import github.tornaco.android.thanos.services.patch.common.am.AMSLifeCycleHelper
+import github.tornaco.android.thanos.services.patch.common.content.ContentServiceLifeCycleHelper
+import github.tornaco.android.thanos.services.patch.common.wm.ATMLifeCycleHelper
 import android.os.Process
 import android.os.SystemClock
 import java.lang.reflect.Field
@@ -44,12 +49,8 @@ internal object ThanoxFrameworkCompat {
         return method.invoke(instance)
     }
 
-    fun localService(loader: ClassLoader, serviceClass: Class<*>): Any? = runCatching {
-        val localServices = loader.loadClass("com.android.server.LocalServices")
-        val getService = localServices.getDeclaredMethod("getService", Class::class.java)
-            .apply { isAccessible = true }
-        getService.invoke(null, serviceClass)
-    }.getOrNull()
+    fun localService(loader: ClassLoader, serviceClass: Class<*>): Any? =
+        runCatching { LocalServicesHelper.getService(serviceClass, loader) }.getOrNull()
 
     /**
      * Mirrors Thanox's LocalServices scan: lifecycle instances live in
@@ -62,14 +63,19 @@ internal object ThanoxFrameworkCompat {
         onError: (String) -> Unit = {}
     ): Any? = runCatching {
         val lifecycleType = loader.loadClass(lifecycleClassName)
-        val managerType = loader.loadClass("com.android.server.SystemServiceManager")
-        val manager = localService(loader, managerType)
-        val services = readField(manager, "mServices") as? Iterable<*>
-        val lifecycle = services?.filterNotNull()?.firstOrNull(lifecycleType::isInstance)
+        val lifecycle = LocalServices(loader).getServices().firstOrNull(lifecycleType::isInstance)
             ?: localService(loader, lifecycleType)
             ?: return@runCatching null
-
-        lifecycleService(lifecycle)
+        val resolved = when {
+            lifecycleClassName.contains("ActivityManagerService\\$Lifecycle") ->
+                runCatching { AMSLifeCycleHelper.getService(lifecycle) }.getOrNull()
+            lifecycleClassName.contains("ActivityTaskManagerService\\$Lifecycle") ->
+                runCatching { ATMLifeCycleHelper.getService(lifecycle) }.getOrNull()
+            lifecycleClassName.contains("ContentService\\$Lifecycle") ->
+                runCatching { ContentServiceLifeCycleHelper.getService(lifecycle) }.getOrNull()
+            else -> null
+        }
+        resolved ?: lifecycleService(lifecycle)
     }.onFailure {
         onError("Unable to discover $lifecycleClassName: $it")
     }.getOrNull()

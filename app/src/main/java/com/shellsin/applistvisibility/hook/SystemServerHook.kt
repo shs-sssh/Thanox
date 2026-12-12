@@ -1,5 +1,11 @@
 package com.shellsin.applistvisibility.hook
 
+import github.tornaco.android.thanos.services.patch.common.am.AMSLifeCycleHelper
+import github.tornaco.android.thanos.services.patch.common.am.XTaskHelper.toXTask
+import github.tornaco.android.thanos.services.patch.common.content.pm.PackageManagerInternalHelper
+import github.tornaco.android.thanos.services.patch.common.firewall.IFWHelper
+import github.tornaco.android.thanos.services.patch.common.wm.ATMLifeCycleHelper
+import github.tornaco.android.thanos.services.patch.common.wm.RecentTasksHelper
 import android.database.ContentObserver
 import android.content.Context
 import android.content.BroadcastReceiver
@@ -823,9 +829,8 @@ internal class SystemServerHook(private val module: XposedModule) {
 
     private fun installBackgroundServiceResolveHook(loader: ClassLoader, context: Context) {
         val localServices = loader.loadClass("com.android.server.LocalServices")
-        val pmiClass = loader.loadClass("android.content.pm.PackageManagerInternal")
-        val getService = localServices.getDeclaredMethod("getService", Class::class.java).apply { isAccessible = true }
-        val existing = getService.invoke(null, pmiClass)
+        val pmiClass = PackageManagerInternalHelper.packageManagerInternalClass(loader)
+        val existing = LocalServicesHelper.getService(pmiClass, loader)
         if (existing != null) {
             hookPackageManagerInternalResolvers(existing, context)
             return
@@ -1705,7 +1710,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         .onFailure { log(Log.WARN, "Recent-task callback registration from SystemServiceManager failed: $it") }
                 }
             }
-            val lifecycleClass = loader.loadClass("com.android.server.wm.ActivityTaskManagerService\$Lifecycle")
+            val lifecycleClass = ATMLifeCycleHelper.lifeCycleClass(loader)
             val onStartMethods = lifecycleClass.declaredMethods.filter {
                 it.name == "onStart" && it.parameterTypes.isEmpty()
             }
@@ -1720,9 +1725,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                             if (!taskCallbackInstalled) {
                                 val lifecycle = chain.thisObject
                                 val service = runCatching {
-                                    lifecycle?.javaClass?.methods?.firstOrNull {
-                                        it.name == "getService" && it.parameterTypes.isEmpty()
-                                    }?.invoke(lifecycle)
+                                    lifecycle?.let(ATMLifeCycleHelper::getService)
                                 }.getOrNull()
                                 val currentContext = context ?: getSystemContext()
                                 if (service != null && currentContext != null) {
@@ -1772,7 +1775,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             .firstOrNull() ?: error("ActivityTaskManagerService.mRecentTasks not found")
         recentField.isAccessible = true
         val recentTasks = recentField.get(atm) ?: error("mRecentTasks is null")
-        val callbackType = loader.loadClass("com.android.server.wm.RecentTasks\$Callbacks")
+        val callbackType = RecentTasksHelper.recentTaskCallbacksClass(loader)
         val callback = Proxy.newProxyInstance(callbackType.classLoader, arrayOf(callbackType)) { proxy, method, args ->
             when (method.name) {
                 "onRecentTaskRemoved" -> {
@@ -1807,18 +1810,10 @@ internal class SystemServerHook(private val module: XposedModule) {
     private fun onRecentTaskRemoved(context: Context, task: Any?) {
         if (task == null) return
         runCatching {
-            val intent = runCatching {
-                task.javaClass.methods.firstOrNull { it.name == "getBaseIntent" && it.parameterTypes.isEmpty() }
-                    ?.invoke(task) as? Intent
-            }.getOrNull() ?: runCatching {
-                task.javaClass.getDeclaredField("intent").apply { isAccessible = true }.get(task) as? Intent
-            }.getOrNull() ?: return
+            val taskInfo = task.toXTask()
+            val intent = taskInfo.intent
             val pkg = intent.component?.packageName ?: intent.getPackage() ?: return
-            val userId = runCatching {
-                (task.javaClass.methods.firstOrNull { it.name == "getUserId" && it.parameterTypes.isEmpty() }
-                    ?.invoke(task) as? Int)
-                    ?: (task.javaClass.getDeclaredField("mUserId").apply { isAccessible = true }.get(task) as? Int)
-            }.getOrNull() ?: return
+            val userId = taskInfo.userId
             val cfg = currentFeatureConfig(context)
             if (!cfg.taskCleanupEnabled ||
                 (pkg !in cfg.taskCleanupPackages && "$userId:$pkg" !in cfg.taskCleanupPackages)
