@@ -1576,7 +1576,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             val vpnUids = if (cfg.taskSkipVpn) activeVpnUids(context) else emptySet()
             if (cfg.taskSkipVpn && vpnUids == null) return
             val activityManager = context.getSystemService(ActivityManager::class.java) ?: return
-            val remainingTasks = recentTaskKeys(activityManager) ?: return
+            val remainingTasks = recentTaskKeys(context, listOf(userId)) ?: return
             val packageUid = packageUidForUser(context, pkg, userId) ?: return
             val process = activityManager.runningAppProcesses
                 ?.firstOrNull { it.uid == packageUid }
@@ -1745,13 +1745,54 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
     }.getOrNull()
 
-    private fun recentTaskKeys(activityManager: ActivityManager): Set<String>? = runCatching {
-        @Suppress("DEPRECATION")
-        activityManager.getRecentTasks(200, 0).mapNotNullTo(hashSetOf()) { task ->
-            val packageName = task.baseIntent?.component?.packageName ?: task.baseIntent?.getPackage()
-            if (packageName.isNullOrBlank()) null
-            else "${readIntField(task, "userId") ?: readIntField(task, "mUserId") ?: 0}:$packageName"
+    private fun androidUserIds(context: Context): List<Int> = runCatching {
+        val userManager = context.getSystemService(android.os.UserManager::class.java)
+            ?: error("UserManager unavailable")
+        val usersMethod = generateSequence(userManager.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { it.name == "getUsers" && it.parameterTypes.size <= 1 }
+            ?.apply { isAccessible = true }
+            ?: error("UserManager.getUsers unavailable")
+        val users = when (usersMethod.parameterTypes.size) {
+            0 -> usersMethod.invoke(userManager)
+            1 -> usersMethod.invoke(userManager, false)
+            else -> null
+        } as? List<*> ?: emptyList<Any>()
+        (users.mapNotNull { it?.let { info -> readIntField(info, "id") } } + 0).distinct().sorted()
+    }.getOrDefault(listOf(0))
+
+    private fun recentTaskKeys(context: Context, userIds: List<Int>): Set<String>? = runCatching {
+        val service = Class.forName("android.app.ActivityManager")
+            .getDeclaredMethod("getService").apply { isAccessible = true }.invoke(null)
+            ?: error("ActivityManager service unavailable")
+        val method = service.javaClass.methods.firstOrNull {
+            it.name == "getRecentTasks" && it.parameterTypes.size == 3 &&
+                it.parameterTypes.all { type -> type == Int::class.javaPrimitiveType }
+        } ?: error("IActivityManager.getRecentTasks(maxNum, flags, userId) unavailable")
+        val result = hashSetOf<String>()
+        userIds.forEach { userId ->
+            val response = method.invoke(service, 200, 0, userId)
+                ?: error("Recent-task query returned null for user=$userId")
+            val tasks = if (response is List<*>) response else {
+                response.javaClass.getMethod("getList").invoke(response) as? List<*>
+                    ?: error("Recent-task list unavailable for user=$userId")
+            }
+            tasks.forEach { task ->
+                if (task == null) return@forEach
+                val packageName = runCatching {
+                    task.javaClass.getField("baseIntent").get(task) as? Intent
+                }.getOrNull()?.let { intent ->
+                    intent.component?.packageName ?: intent.getPackage()
+                }
+                if (!packageName.isNullOrBlank()) {
+                    val taskUserId = readIntField(task, "userId")
+                        ?: readIntField(task, "mUserId")
+                        ?: userId
+                    result += "$taskUserId:$packageName"
+                }
+            }
         }
+        result
     }.getOrNull()
 
     private fun activeVpnUids(context: Context): Set<Int>? = runCatching {
