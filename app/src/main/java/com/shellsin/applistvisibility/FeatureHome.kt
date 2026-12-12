@@ -1945,7 +1945,11 @@ private fun PrivacySettingsScreen(
                 title = { Text(when { showingRecords -> "隐匿访问记录"; selectingApps -> "选择隐匿应用"; else -> "隐匿身份配置" }) },
                 navigationIcon = {
                     TextButton(onClick = {
-                        if (selectingApps) selectingApps = false else onBack()
+                        when {
+                            showingRecords -> showingRecords = false
+                            selectingApps -> selectingApps = false
+                            else -> onBack()
+                        }
                     }) { Text("‹") }
                 }
             )
