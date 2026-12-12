@@ -242,6 +242,15 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                                     }
                                 )
                             }
+                            Text(
+                                if (template.isWhitelist) {
+                                    "白名单模式：只有勾选的应用对调用方可见，未勾选的应用会被隐藏。"
+                                } else {
+                                    "黑名单模式：勾选的应用对调用方隐藏，未勾选的应用保持可见。"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             OutlinedTextField(
                                 value = search, onValueChange = { search = it },
                                 modifier = Modifier.fillMaxWidth(), label = { Text("搜索应用名称或包名") },
