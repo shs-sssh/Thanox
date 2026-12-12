@@ -39,6 +39,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -1755,6 +1756,10 @@ private fun PrivacySettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("启用隐匿功能", Modifier.weight(1f))
+                    Switch(config.privacyEnabled, onCheckedChange = { onSave(config.copy(privacyEnabled = it)) })
+                }
                 Text("设备身份信息", style = MaterialTheme.typography.titleMedium)
                 fields.forEach { (key, label) ->
                     OutlinedTextField(
