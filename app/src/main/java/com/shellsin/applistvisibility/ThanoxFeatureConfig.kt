@@ -26,6 +26,7 @@ data class ThanoxFeatureConfig(
     val backgroundRunningEnabled: Boolean = false,
     val backgroundRunningKeep: Set<String> = emptySet(),
     val backgroundRunningDelayMs: Long = 30_000L,
+    val manualCleanupRequestId: Long = 0L,
     val skipForeground: Boolean = true,
     val skipAudioFocus: Boolean = true,
     val skipNotifications: Boolean = true,
@@ -159,6 +160,7 @@ object ThanoxFeatureConfigCodec {
             .put("backgroundRunningEnabled", c.backgroundRunningEnabled)
             .put("backgroundRunningKeep", c.backgroundRunningKeep.toJson())
             .put("backgroundRunningDelayMs", c.backgroundRunningDelayMs)
+            .put("manualCleanupRequestId", c.manualCleanupRequestId)
             .put("skipForeground", c.skipForeground)
             .put("skipAudioFocus", c.skipAudioFocus)
             .put("skipNotifications", c.skipNotifications)
