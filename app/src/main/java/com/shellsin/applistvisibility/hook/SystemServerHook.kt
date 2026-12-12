@@ -403,12 +403,12 @@ internal class SystemServerHook(private val module: XposedModule) {
         val callbackType = loader.loadClass("com.android.server.wm.RecentTasks\$Callbacks")
         val callback = Proxy.newProxyInstance(callbackType.classLoader, arrayOf(callbackType)) { proxy, method, args ->
             when (method.name) {
-                "onRecentTaskRemoved" -> onRecentTaskRemoved(context, args?.firstOrNull())
+                "onRecentTaskRemoved" -> { onRecentTaskRemoved(context, args?.firstOrNull()); null }
                 "toString" -> "ThanoxRecentTaskCallback"
                 "hashCode" -> System.identityHashCode(proxy)
                 "equals" -> proxy === args?.firstOrNull()
+                else -> defaultValue(method.returnType)
             }
-            defaultValue(method.returnType)
         }
         val register = recentTasks.javaClass.methods.firstOrNull {
             it.name == "registerCallback" && it.parameterTypes.size == 1 &&
@@ -458,7 +458,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 }
             }.getOrNull()
             if (cfg.taskSkipVpn && vpnActive == null) return
-            val packageUid = context.packageManager.getPackageUidAsUser(pkg, userId)
+            val packageUid = runCatching {\n                context.packageManager.javaClass.getMethod("getPackageUidAsUser", String::class.java, Int::class.javaPrimitiveType)\n                    .invoke(context.packageManager, pkg, userId) as Int\n            }.getOrElse { context.packageManager.getPackageUid(pkg, 0) }
             val process = context.getSystemService(ActivityManager::class.java)?.runningAppProcesses
                 ?.firstOrNull { it.uid == packageUid }
             val state = FeaturePolicyEngine.CleanupContext(
@@ -467,7 +467,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 hasNotification = pkg in notifications.orEmpty(),
                 hasVpn = vpnActive == true,
                 isSystemOrCritical = packageUid < 10_000,
-                hasForegroundService = process?.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+                hasForegroundService = process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE } == true
             )
             if (FeaturePolicyEngine.shouldRunTaskRemovalCleanup(cfg, state)) {
                 forceStopPackage(pkg, userId)
