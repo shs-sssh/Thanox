@@ -100,6 +100,7 @@ object FeaturePolicyEngine {
         if (!config.taskCleanupEnabled || app.isSystemOrCritical || app.hasForegroundService) return false
         val key = app.packageRef.key
         if (key !in config.taskCleanupPackages && app.packageRef.packageName !in config.taskCleanupPackages) return false
+        if (app.hasRecentTask) return false
         if (config.taskSkipNotifications && app.hasNotification) return false
         if (config.taskSkipAudioFocus && app.hasAudioFocus) return false
         if (config.taskSkipVpn && app.hasVpn) return false
