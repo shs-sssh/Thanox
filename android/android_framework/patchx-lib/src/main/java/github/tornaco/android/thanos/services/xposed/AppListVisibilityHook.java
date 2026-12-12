@@ -10,7 +10,6 @@ import org.json.JSONObject;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -180,6 +179,13 @@ final class AppListVisibilityHook {
     }
 
     private static String[] getPackagesForUid(Object snapshot, int uid) throws Exception {
+        try {
+            Method publicMethod = snapshot.getClass().getMethod("getPackagesForUid", int.class);
+            Object result = publicMethod.invoke(snapshot, uid);
+            return result instanceof String[] ? (String[]) result : null;
+        } catch (NoSuchMethodException ignored) {
+            // Fall back to declared methods for non-public Computer implementations.
+        }
         for (Class<?> type = snapshot.getClass(); type != null; type = type.getSuperclass()) {
             for (Method method : type.getDeclaredMethods()) {
                 if ("getPackagesForUid".equals(method.getName())
@@ -196,6 +202,13 @@ final class AppListVisibilityHook {
 
     private static String getPackageName(Object packageState) {
         if (packageState == null) return null;
+        try {
+            Method publicMethod = packageState.getClass().getMethod("getPackageName");
+            Object result = publicMethod.invoke(packageState);
+            if (result instanceof String) return (String) result;
+        } catch (Throwable ignored) {
+            // Fall back to declared accessors and PackageStateInternal fields.
+        }
         for (Class<?> type = packageState.getClass(); type != null; type = type.getSuperclass()) {
             try {
                 Method method = type.getDeclaredMethod("getPackageName");
