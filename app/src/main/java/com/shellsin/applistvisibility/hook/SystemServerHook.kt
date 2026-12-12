@@ -1619,11 +1619,11 @@ internal class SystemServerHook(private val module: XposedModule) {
             .getDeclaredMethod("getService").apply { isAccessible = true }.invoke(null)
             ?: error("ActivityManager service unavailable")
         val method = service.javaClass.methods.firstOrNull {
-            it.name == "forceStopPackage" && it.parameterTypes.size == 3 &&
+            it.name == "forceStopPackage" && it.parameterTypes.size == 2 &&
                 it.parameterTypes[0] == String::class.java &&
                 it.parameterTypes[1] == Int::class.javaPrimitiveType
-        } ?: error("IActivityManager.forceStopPackage unavailable")
-        method.invoke(service, packageName, userId, reason)
+        } ?: error("IActivityManager.forceStopPackage(String, int) unavailable")
+        method.invoke(service, packageName, userId)
     }
 
     private fun canonicalAppOp(op: Int): Int = runCatching {
