@@ -77,16 +77,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val featureWorkerThread = HandlerThread("ThanoxFeatureWorker").apply { start() }
     private val featureWorkerHandler = Handler(featureWorkerThread.looper)
     @Volatile private var cleanupRunnable: Runnable? = null
-    @Volatile private var lastHookHealthy = false
-    @Volatile private var lastHookStatusMessage = "等待 system_server Hook 安装检查"
-    private val hookStatusHeartbeat = object : Runnable {
-        override fun run() {
-            getSystemContext()?.let {
-                reportHookStatus(it, lastHookHealthy, lastHookStatusMessage)
-            }
-            cleanupHandler.postDelayed(this, 60_000L)
-        }
-    }
+    @Volatile private var lastInstallFailureMessage: String? = null
     @Volatile private var featureConfigLoaded = false
     private var systemApps: Set<String> = emptySet()
 
@@ -124,6 +115,12 @@ internal class SystemServerHook(private val module: XposedModule) {
         try {
             install(loader)
         } catch (error: Throwable) {
+            val statusMessage = "system_server Hook 初始化失败：" + error.javaClass.simpleName + ": " + (error.message ?: "unknown")
+            if (lastInstallFailureMessage != statusMessage) {
+                lastInstallFailureMessage = statusMessage
+                getSystemContext()?.let { reportHookStatus(it, false, statusMessage) }
+                log(Log.ERROR, statusMessage)
+            }
             log(Log.WARN, "Initial install deferred until system context is ready: $error")
             registerDeferredInstall(loader)
             scheduleInstallRetry(loader)
@@ -136,7 +133,14 @@ internal class SystemServerHook(private val module: XposedModule) {
         if (installed) return
         val context = getSystemContext() ?: error("system context is not ready")
         systemApps = loadSystemApps(context)
-        filterCount.set(ConfigStore.filterCount(context))
+        filterCount.set(
+            runCatching {
+                context.contentResolver.call(
+                    ConfigStore.CONFIG_URI, "getFilterCount", null, null
+                )?.getInt("count", 0) ?: 0
+            }.onFailure { log(Log.WARN, "Unable to read persisted filter count: $it") }
+                .getOrDefault(0)
+        )
         // Load snapshots before hooks are installed; hook callbacks use memory only.
         reloadConfig(context)
         reloadFeatureConfig(context)
@@ -172,16 +176,13 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
         installed = failedInstallers.isEmpty()
         val healthy = installed
+        if (healthy) lastInstallFailureMessage = null
         val statusMessage = if (healthy) {
             "system_server Hook 安装检查完成"
         } else {
             "以下 Hook 安装失败，稍后重试：${failedInstallers.joinToString("、")}"
         }
-        lastHookHealthy = healthy
-        lastHookStatusMessage = statusMessage
         reportHookStatus(context, healthy, statusMessage)
-        cleanupHandler.removeCallbacks(hookStatusHeartbeat)
-        cleanupHandler.postDelayed(hookStatusHeartbeat, 60_000L)
         log(if (healthy) Log.INFO else Log.ERROR, statusMessage)
         if (!healthy) scheduleInstallRetry(loader)
     }

@@ -309,7 +309,7 @@ private fun HomeStatusBadge() {
         modifier = Modifier.padding(end = 12.dp)
     ) {
         Text(
-            if (running) "运行中" else "未激活",
+            if (running) "已加载" else "未确认",
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             style = MaterialTheme.typography.labelMedium
         )
@@ -340,7 +340,7 @@ private fun FeatureStatusCard(modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("设备运行状态", style = MaterialTheme.typography.titleMedium,
+                Text("Hook 状态（上次初始化结果）", style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f))
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -349,7 +349,7 @@ private fun FeatureStatusCard(modifier: Modifier = Modifier) {
                     else MaterialTheme.colorScheme.errorContainer
                 ) {
                     Text(
-                        if (serviceConnected && systemServerHook) "正常" else "异常或未确认",
+                        if (serviceConnected && systemServerHook) "已加载" else "未确认",
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         style = MaterialTheme.typography.labelSmall
                     )
@@ -814,7 +814,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                     if (ConfigStore.isHookActive(context)) {
                         "system_server Hook：运行中"
                     } else {
-                        "system_server Hook：未运行或心跳已过期"
+                        "system_server Hook：尚未确认初始化成功"
                     },
                     modifier = Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.labelSmall

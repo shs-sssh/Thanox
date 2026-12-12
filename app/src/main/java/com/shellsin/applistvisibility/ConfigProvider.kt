@@ -224,6 +224,9 @@ class ConfigProvider : ContentProvider() {
                     .commit()
                 putBoolean("ok", true)
             }
+            "getFilterCount" -> Bundle().apply {
+                putInt("count", prefs.getInt("filter_count", 0))
+            }
             "setFilterCount" -> Bundle().apply {
                 prefs.edit().putInt("filter_count", extras?.getInt("count", 0) ?: 0).apply()
                 putBoolean("ok", true)

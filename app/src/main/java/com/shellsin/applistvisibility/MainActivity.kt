@@ -186,7 +186,7 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                 if (onBack != null) TextButton(onClick = onBack) { Text("返回") }
                 Text("隐藏应用列表", style = MaterialTheme.typography.headlineSmall)
             }
-            Text(if (ConfigStore.isHookActive(context)) "system_server Hook：运行中（心跳正常）" else "system_server Hook：未运行或状态已过期")
+            Text(if (ConfigStore.isHookActive(context)) "system_server Hook：上次初始化成功" else "system_server Hook：尚未确认初始化成功")
             Text(ConfigStore.hookStatusMessage(context), style = MaterialTheme.typography.bodySmall)
             Text(
                 when {
