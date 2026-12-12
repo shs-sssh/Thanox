@@ -560,7 +560,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         val target = chain.args.firstOrNull() as? String
                         val callers = packagesForUid(null, uid, context)
                         val cfg = currentConfig(context)
-                        val targetUserId = args.filterIsInstance<Int>().lastOrNull() ?: userIdFromUid(uid)
+                        val targetUserId = chain.args.filterIsInstance<Int>().lastOrNull() ?: userIdFromUid(uid)
                         val callerUserId = userIdFromUid(uid)
                         val caller = callers.firstOrNull { name ->
                             uid != SYSTEM_UID && target != null &&
