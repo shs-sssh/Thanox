@@ -34,6 +34,22 @@ class FeaturePolicyEngineTest {
         ))
     }
 
+    @Test fun backgroundProcessStartOnlyBlocksExplicitlySelectedTargets() {
+        val config = ThanoxFeatureConfig(
+            backgroundStartEnabled = true,
+            backgroundStartBlocked = setOf(app.key)
+        )
+        assertTrue(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(config, app, true, false))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(config, app, false, false))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(config, app, true, true))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
+            config.copy(backgroundStartAllowed = setOf(app.key)), app, true, false
+        ))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
+            config.copy(backgroundStartBlocked = emptySet()), app, true, false
+        ))
+    }
+
     @Test fun backgroundStartDefaultsToAllowAndUsesTargetBlockList() {
         val config = ThanoxFeatureConfig(backgroundStartEnabled = true, backgroundStartBlocked = setOf(app.key))
         val request = FeaturePolicyEngine.StartRequest(
