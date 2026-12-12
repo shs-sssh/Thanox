@@ -868,13 +868,10 @@ internal class SystemServerHook(private val module: XposedModule) {
         val now = System.currentTimeMillis()
         synchronized(wakeLockStateLock) {
             val key = "$userId:$packageName:$flags:$tag"
-            if (acquired && token != null) {
-                val oldKey = wakeLockTokens.put(token, key)
-                if (oldKey != null && oldKey != key) decrementWakeLockCountLocked(oldKey, now)
-            }
+            val oldKey = if (acquired && token != null) wakeLockTokens.put(token, key) else null
+            val sameTokenAlreadyHeld = acquired && token != null && oldKey == key
+            if (oldKey != null && oldKey != key) decrementWakeLockCountLocked(oldKey, now)
             val previous = wakeLockObservations[key]
-            val sameTokenAlreadyHeld = acquired && token != null && wakeLockTokens[token] == key &&
-                previous?.isHeld == true && previous.lastSeenAt == now
             val heldCount = when {
                 !acquired -> previous?.heldCount ?: 0
                 sameTokenAlreadyHeld -> previous?.heldCount ?: 1
