@@ -142,6 +142,16 @@ class ConfigProvider : ContentProvider() {
             "getInstalledAppsSnapshot" -> Bundle().apply {
                 putString("json", prefs.getString("installed_apps_snapshot", "[]"))
             }
+            "getInstalledAppsSnapshotStatus" -> Bundle().apply {
+                putIntegerArrayList("userIds", ArrayList(
+                    prefs.getStringSet("installed_apps_user_ids", emptySet()).orEmpty()
+                        .mapNotNull { it.toIntOrNull() }.sorted()
+                ))
+                putIntegerArrayList("failedUserIds", ArrayList(
+                    prefs.getStringSet("installed_apps_failed_user_ids", emptySet()).orEmpty()
+                        .mapNotNull { it.toIntOrNull() }.sorted()
+                ))
+            }
             "setInstalledAppsSnapshot" -> Bundle().apply {
                 if (Binder.getCallingUid() != 1000) {
                     putString("error", "system_server_only")
@@ -150,7 +160,16 @@ class ConfigProvider : ContentProvider() {
                     if (json.isNullOrBlank()) {
                         putString("error", "empty_snapshot")
                     } else {
-                        check(prefs.edit().putString("installed_apps_snapshot", json).commit())
+                        val userIds = extras?.getIntegerArrayList("userIds").orEmpty()
+                            .map { it.toString() }.toSet()
+                        val failedUserIds = extras?.getIntegerArrayList("failedUserIds").orEmpty()
+                            .map { it.toString() }.toSet()
+                        check(prefs.edit()
+                            .putString("installed_apps_snapshot", json)
+                            .putStringSet("installed_apps_user_ids", userIds)
+                            .putStringSet("installed_apps_failed_user_ids", failedUserIds)
+                            .commit())
+                        requireNotNull(context).contentResolver.notifyChange(ConfigStore.CONFIG_URI, null)
                         putBoolean("ok", true)
                     }
                 }
