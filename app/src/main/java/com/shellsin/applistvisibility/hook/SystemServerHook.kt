@@ -782,7 +782,7 @@ internal class SystemServerHook(private val module: XposedModule) {
 
     private fun installTaskRemovalHook(loader: ClassLoader, context: Context?) {
         runCatching {
-            val lifecycleClass = loader.loadClass("com.android.server.wm.ActivityTaskManagerService\\$Lifecycle")
+            val lifecycleClass = loader.loadClass("com.android.server.wm.ActivityTaskManagerService\$Lifecycle")
             val onStartMethods = lifecycleClass.declaredMethods.filter {
                 it.name == "onStart" && it.parameterTypes.isEmpty()
             }
