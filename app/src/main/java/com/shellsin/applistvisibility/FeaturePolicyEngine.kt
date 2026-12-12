@@ -82,9 +82,15 @@ object FeaturePolicyEngine {
             targetIsSystemOrCritical
         ) return false
         if (target.key in config.backgroundStartAllowed || target.packageName in config.backgroundStartAllowed) return false
-        if (target.key in config.backgroundStartBlocked || target.packageName in config.backgroundStartBlocked) return true
-        return config.smartStandbyEnabled &&
-            (target.key in config.smartStandbyPackages || target.packageName in config.smartStandbyPackages)
+        val possibleCallerAllow = config.backgroundStartRules.asSequence()
+            .filterNot { it in config.backgroundStartDisabledRules }
+            .any { raw ->
+                val parts = raw.trim().split(Regex("\\s+"))
+                parts.size == 3 && parts[0].equals("ALLOW", true) &&
+                    (parts[2] == "*" || parts[2] == target.packageName)
+            }
+        if (possibleCallerAllow) return false
+        return target.key in config.backgroundStartBlocked || target.packageName in config.backgroundStartBlocked
     }
 
     fun shouldRunScreenOffCleanup(config: ThanoxFeatureConfig, app: CleanupContext): Boolean {
