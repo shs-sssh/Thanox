@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.app.ActivityManager
 import android.app.NotificationManager
-import android.media.AudioManager
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
