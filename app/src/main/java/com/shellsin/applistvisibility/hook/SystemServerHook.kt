@@ -343,10 +343,20 @@ internal class SystemServerHook(private val module: XposedModule) {
                     } else {
                         val snapshot = if (modern) args[0] else null
                         val target = packageNameOf(args[if (modern) 3 else 2])
+                        val callerUserId = if (modern) {
+                            (args.getOrNull(2) as? Int) ?: userIdFromUid(uid)
+                        } else userIdFromUid(uid)
+                        val targetUserId = if (modern) {
+                            (args.getOrNull(4) as? Int) ?: target?.let { userIdFromUid(uid) } ?: callerUserId
+                        } else {
+                            (args.getOrNull(2) as? Int) ?: callerUserId
+                        }
                         val callers = packagesForUid(snapshot, uid, context)
                         val cfg = currentConfig(context)
                         val caller = callers.firstOrNull { name ->
-                            target != null && VisibilityConfigCodec.shouldHide(cfg, name, target, systemApps)
+                            target != null && VisibilityConfigCodec.shouldHide(
+                                cfg, name, target, systemApps, callerUserId, targetUserId
+                            )
                         }
                         if (caller != null && target != null) {
                             onFiltered(context, caller, target, cfg.detailLog)
@@ -459,9 +469,13 @@ internal class SystemServerHook(private val module: XposedModule) {
                         val target = chain.args.firstOrNull() as? String
                         val callers = packagesForUid(null, uid, context)
                         val cfg = currentConfig(context)
+                        val targetUserId = args.filterIsInstance<Int>().lastOrNull() ?: userIdFromUid(uid)
+                        val callerUserId = userIdFromUid(uid)
                         val caller = callers.firstOrNull { name ->
                             uid != SYSTEM_UID && target != null &&
-                                VisibilityConfigCodec.shouldHide(cfg, name, target, systemApps)
+                                VisibilityConfigCodec.shouldHide(
+                                    cfg, name, target, systemApps, callerUserId, targetUserId
+                                )
                         }
                         if (caller != null && target != null) {
                             onFiltered(context, caller, target, cfg.detailLog)
