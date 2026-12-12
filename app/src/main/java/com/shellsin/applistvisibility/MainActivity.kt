@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +23,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -56,6 +59,32 @@ private data class InstalledApp(
 ) {
     val key: String get() = "$userId:$packageName"
 }
+@Composable
+private fun UserSpaceSelector(
+    selectedUserId: Int,
+    availableUserIds: List<Int>,
+    userLabel: (Int) -> String,
+    onSelected: (Int) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("用户空间", style = MaterialTheme.typography.bodyMedium)
+        Box {
+            TextButton(onClick = { expanded = true }) {
+                Text("${userLabel(selectedUserId)} · ID $selectedUserId")
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                availableUserIds.forEach { userId ->
+                    DropdownMenuItem(
+                        text = { Text("${userLabel(userId)} · ID $userId") },
+                        onClick = { onSelected(userId); expanded = false }
+                    )
+                }
+            }
+        }
+    }
+}
+
 private enum class Page(val title: String) {
     APPS("应用规则"), TEMPLATES("模板"), LOGS("日志"), SETTINGS("设置")
 }
@@ -77,6 +106,8 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     var appFilter by remember { mutableStateOf(AppListFilter.THIRD_PARTY) }
     var showIsolationWarning by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<InstalledApp?>(null) }
+    var selectedCallerUserId by remember { mutableStateOf(0) }
+    var selectedTemplateUserId by remember { mutableStateOf(0) }
     var message by remember { mutableStateOf("") }
     var templateName by remember { mutableStateOf("") }
     var selectedTemplate by remember { mutableStateOf<String?>(null) }
@@ -96,6 +127,9 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
 
     var snapshotStatus by remember { mutableStateOf(InstalledAppsSnapshotStatus()) }
     val scope = rememberCoroutineScope()
+    val availableUserIds = (snapshotStatus.userIds + apps.map { it.userId }).distinct().sorted().ifEmpty { listOf(0) }
+    fun userSpaceLabel(userId: Int): String =
+        snapshotStatus.userLabels[userId] ?: if (userId == 0) "主空间" else "用户 $userId"
     suspend fun refreshInstalledApps() {
         runCatching {
             withContext(Dispatchers.IO) {
@@ -129,6 +163,10 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     }
 
     LaunchedEffect(context) { refreshInstalledApps() }
+    LaunchedEffect(availableUserIds) {
+        if (selectedCallerUserId !in availableUserIds) selectedCallerUserId = availableUserIds.firstOrNull() ?: 0
+        if (selectedTemplateUserId !in availableUserIds) selectedTemplateUserId = availableUserIds.firstOrNull() ?: 0
+    }
     DisposableEffect(context, scope) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
@@ -178,21 +216,28 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    UserSpaceSelector(
+                        selectedUserId = selectedCallerUserId,
+                        availableUserIds = availableUserIds,
+                        userLabel = ::userSpaceLabel,
+                        onSelected = { selectedCallerUserId = it }
+                    )
+                    val callerApps = apps.filter { it.userId == selectedCallerUserId }
                     AppTypeTabs(
 
                         selected = appFilter,
 
-                        thirdPartyCount = apps.count { !it.isSystem },
+                        thirdPartyCount = callerApps.count { !it.isSystem },
 
-                        systemCount = apps.count { it.isSystem },
+                        systemCount = callerApps.count { it.isSystem },
 
-                        allCount = apps.size,
+                        allCount = callerApps.size,
 
                         onSelected = { appFilter = it }
 
                     )
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(apps.filter {
+                        items(callerApps.filter {
                             (when (appFilter) {
                                 AppListFilter.THIRD_PARTY -> !it.isSystem
                                 AppListFilter.SYSTEM -> it.isSystem
@@ -278,6 +323,12 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                                 TextButton(onClick = { selectedTemplate = null }) { Text("返回模板") }
                                 Text(editingName, style = MaterialTheme.typography.titleMedium)
                             }
+                            UserSpaceSelector(
+                                selectedUserId = selectedTemplateUserId,
+                                availableUserIds = availableUserIds,
+                                userLabel = ::userSpaceLabel,
+                                onSelected = { selectedTemplateUserId = it }
+                            )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("模板作为白名单", modifier = Modifier.weight(1f))
                                 Switch(
@@ -305,16 +356,16 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
 
                                 selected = appFilter,
 
-                                thirdPartyCount = apps.count { !it.isSystem },
+                                thirdPartyCount = apps.count { it.userId == selectedTemplateUserId && !it.isSystem },
 
-                                systemCount = apps.count { it.isSystem },
+                                systemCount = apps.count { it.userId == selectedTemplateUserId && it.isSystem },
 
-                                allCount = apps.size,
+                                allCount = apps.count { it.userId == selectedTemplateUserId },
 
                                 onSelected = { appFilter = it }
 
                             )
-                            val visibleApps = apps.filter {
+                            val visibleApps = apps.filter { it.userId == selectedTemplateUserId }.filter {
                                 (when (appFilter) {
                                     AppListFilter.THIRD_PARTY -> !it.isSystem
                                     AppListFilter.SYSTEM -> it.isSystem
@@ -429,9 +480,10 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     selected?.let { app ->
         val old = config.scope[app.key] ?: config.scope[app.packageName] ?: AppRule()
         var whitelist by remember(app.key) { mutableStateOf(old.useWhitelist) }
-        var excludeSystem by remember(app.packageName) { mutableStateOf(old.excludeSystemApps) }
-        var extra by remember(app.packageName) { mutableStateOf(old.extraAppList.joinToString("\n")) }
-        var templates by remember(app.packageName) { mutableStateOf(old.applyTemplates) }
+        var excludeSystem by remember(app.key) { mutableStateOf(old.excludeSystemApps) }
+        var extra by remember(app.key) { mutableStateOf(old.extraAppList.map { it.removePrefix("${app.userId}:") }.joinToString("\n")) }
+        var extraOpposite by remember(app.key) { mutableStateOf(old.extraOppositeAppList.map { it.removePrefix("${app.userId}:") }.joinToString("\n")) }
+        var templates by remember(app.key) { mutableStateOf(old.applyTemplates) }
 
         AlertDialog(
             onDismissRequest = { selected = null },
@@ -442,15 +494,25 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                     Text("用户空间：${app.userId}", style = MaterialTheme.typography.labelSmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("白名单模式", modifier = Modifier.weight(1f))
-                        Switch(checked = whitelist, onCheckedChange = { whitelist = it })
+                        Switch(checked = whitelist, onCheckedChange = { enabled ->
+                            if (enabled != whitelist) {
+                                val previousExtra = extra
+                                extra = extraOpposite
+                                extraOpposite = previousExtra
+                                templates = emptySet()
+                            }
+                            whitelist = enabled
+                        })
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("白名单排除系统应用", modifier = Modifier.weight(1f))
-                        Switch(checked = excludeSystem, onCheckedChange = { excludeSystem = it })
+                        Switch(checked = excludeSystem, enabled = whitelist, onCheckedChange = { excludeSystem = it })
                     }
-                    Text("额外应用：每行一个包名；默认按当前用户空间匹配，也可写成 userId:packageName")
-                    OutlinedTextField(value = extra, onValueChange = { extra = it }, minLines = 3)
-                    config.templates.keys.forEach { name ->
+                    Text(if (whitelist) "额外可见应用：每行一个包名；默认属于当前空间，也可填写 userId:packageName" else "额外隐藏应用：每行一个包名；默认属于当前空间，也可填写 userId:packageName")
+                    OutlinedTextField(value = extra, onValueChange = { extra = it }, minLines = 2)
+                    Text(if (whitelist) "反向例外：额外隐藏的应用" else "反向例外：额外可见的应用")
+                    OutlinedTextField(value = extraOpposite, onValueChange = { extraOpposite = it }, minLines = 2)
+                    config.templates.filterValues { it.isWhitelist == whitelist }.keys.forEach { name ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
                                 checked = name in templates,
@@ -470,6 +532,8 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                         excludeSystemApps = excludeSystem,
                         applyTemplates = templates,
                         extraAppList = extra.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                            .map { if (':' in it) it else "${app.userId}:$it" }.toSet(),
+                        extraOppositeAppList = extraOpposite.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             .map { if (':' in it) it else "${app.userId}:$it" }.toSet()
                     )
                     save(config.copy(scope = config.scope + (app.key to rule)))

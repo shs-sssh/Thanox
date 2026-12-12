@@ -48,6 +48,9 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val config = AtomicReference(VisibilityConfig())
     private val featureConfig = AtomicReference(ThanoxFeatureConfig())
     private val filterCount = AtomicInteger(0)
+    private val visibilityUidPackages = ConcurrentHashMap<Int, Array<String>>()
+    private val visibilityHookedMethods = ConcurrentHashMap.newKeySet<String>()
+    private val filterCountPublicationPending = java.util.concurrent.atomic.AtomicBoolean(false)
     private val backgroundServiceResolverHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val backgroundServiceRegistrationHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val userManagerSnapshotRegistrationHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -133,11 +136,15 @@ internal class SystemServerHook(private val module: XposedModule) {
         if (installed) return
         val context = getSystemContext() ?: error("system context is not ready")
         systemApps = loadSystemApps(context)
+        filterCount.set(ConfigStore.filterCount(context))
         // Load snapshots before hooks are installed; hook callbacks use memory only.
         reloadConfig(context)
         reloadFeatureConfig(context)
         val installers = listOf<Pair<String, () -> Unit>>(
             "app-list visibility" to { installPackageVisibilityHook(loader, context) },
+            "PackageManager direct query filters" to { installPackageManagerQueryHooks(loader, context) },
+            "UsageStats visibility queries" to { installUsageStatsVisibilityHooks(loader, context) },
+            "Auxiliary app visibility queries" to { installAuxiliaryVisibilityHooks(loader, context) },
             "background start" to { installBackgroundStartHooks(loader, context) },
             "task removal" to { installTaskRemovalHook(loader, context) },
             "wake lock" to { installWakeLockHook(loader, context) },
@@ -307,7 +314,9 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
     }
 
-    private fun publishInstalledAppsSnapshot(context: Context) {        runCatching {
+    private fun publishInstalledAppsSnapshot(context: Context) {
+        visibilityUidPackages.clear()
+        runCatching {
             val userIds = resolveAllUserIds(context)
 
             val pm = context.packageManager
@@ -352,6 +361,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 putString("json", snapshot.toString())
                 putIntegerArrayList("userIds", ArrayList(userIds))
                 putIntegerArrayList("failedUserIds", failedUserIds)
+                putString("userLabelsJson", userLabelsJson(userIds, context).toString())
             }
             val result = context.contentResolver.call(
                 ConfigStore.CONFIG_URI, "setInstalledAppsSnapshot", null, extras
@@ -390,6 +400,65 @@ internal class SystemServerHook(private val module: XposedModule) {
             )
         }.onFailure { log(Log.WARN, "Unable to observe SIM/subscription changes: $it") }
     }
+
+    private fun userLabelsJson(userIds: List<Int>, context: Context): JSONObject {
+        val labels = JSONObject()
+        val loader = systemServerClassLoader ?: context.classLoader
+        val userManager = runCatching {
+            val localServices = loader.loadClass("com.android.server.LocalServices")
+            val internalClass = loader.loadClass("com.android.server.pm.UserManagerInternal")
+            val getService = localServices.getDeclaredMethod("getService", Class::class.java)
+                .apply { isAccessible = true }
+            getService.invoke(null, internalClass) ?: error("UserManagerInternal unavailable")
+        }.getOrNull()
+        val getUserInfo = userManager?.let { service ->
+            generateSequence(service.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { method ->
+                    method.name == "getUserInfo" && method.parameterTypes.size == 1 &&
+                        method.parameterTypes[0] == Int::class.javaPrimitiveType
+                }?.apply { isAccessible = true }
+        }
+        userIds.forEach { userId ->
+            val info = runCatching { getUserInfo?.invoke(userManager, userId) }.getOrNull()
+            val userType = info?.let { readStringField(it, "userType") }.orEmpty()
+            val main = info?.let { invokeBooleanNoArg(it, "isMain") } == true
+            val managed = info?.let { invokeBooleanNoArg(it, "isManagedProfile") } == true
+            val privateProfile = info?.let { invokeBooleanNoArg(it, "isPrivateProfile") } == true
+            val clone = info?.let { invokeBooleanNoArg(it, "isCloneProfile") } == true
+            val label = when {
+                userId == 0 || main -> "主空间"
+                managed || userType.contains("profile.MANAGED", ignoreCase = true) -> "工作空间"
+                privateProfile || userType.contains("profile.PRIVATE", ignoreCase = true) -> "私密空间"
+                clone || userType.contains("profile.CLONE", ignoreCase = true) -> "分身空间"
+                else -> "用户 $userId"
+            }
+            labels.put(userId.toString(), label)
+        }
+        return labels
+    }
+
+    private fun readStringField(instance: Any, name: String): String? {
+        for (type in generateSequence(instance.javaClass as Class<*>?) { it.superclass }) {
+            val field = runCatching { type.getDeclaredField(name) }.getOrNull() ?: continue
+            val value = runCatching {
+                field.isAccessible = true
+                field.get(instance) as? String
+            }.getOrNull()
+            if (!value.isNullOrBlank()) return value
+        }
+        return null
+    }
+
+    private fun invokeBooleanNoArg(instance: Any, name: String): Boolean =
+        runCatching {
+            val method = generateSequence(instance.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { it.name == name && it.parameterTypes.isEmpty() }
+                ?: return@runCatching false
+            method.isAccessible = true
+            method.invoke(instance) as? Boolean ?: false
+        }.getOrDefault(false)
 
     private fun publishIdentitySnapshot(context: Context) {
         runCatching {
@@ -523,16 +592,15 @@ internal class SystemServerHook(private val module: XposedModule) {
                         chain.proceed()
                     } else {
                         val snapshot = if (modern) args[0] else null
-                        val target = packageNameOf(args[if (modern) 3 else 2])
+                        val target = packageNameOf(args[if (modern) 3 else 1])
                         val callerUserId = if (modern) {
                             (args.getOrNull(2) as? Int) ?: userIdFromUid(uid)
                         } else userIdFromUid(uid)
-                        val targetUserId = if (modern) {
-                            (args.getOrNull(4) as? Int) ?: target?.let { userIdFromUid(uid) } ?: callerUserId
-                        } else {
-                            (args.getOrNull(2) as? Int) ?: callerUserId
+                        val targetUserId = (args.getOrNull(if (modern) 4 else 2) as? Int)
+                            ?: callerUserId
+                        val callers = packagesForUid(snapshot, uid, context).also { resolved ->
+                            if (resolved.isNotEmpty()) visibilityUidPackages[uid] = resolved
                         }
-                        val callers = packagesForUid(snapshot, uid, context)
                         val cfg = currentConfig(context)
                         val caller = callers.firstOrNull { name ->
                             target != null && VisibilityConfigCodec.shouldHide(
@@ -632,43 +700,970 @@ internal class SystemServerHook(private val module: XposedModule) {
         return null
     }
 
-    private fun installArchivedPackageHook(loader: ClassLoader, context: Context) {
+    private fun installPackageManagerQueryHooks(loader: ClassLoader, context: Context) {
+        val computerEngine = loader.loadClass("com.android.server.pm.ComputerEngine")
+        val methods = generateSequence(computerEngine as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .distinctBy { it.toGenericString() }
+            .toList()
+
+        val packageInfo = methods.firstOrNull { method ->
+            val p = method.parameterTypes
+            method.name == "getPackageInfoInternal" && p.size == 5 &&
+                p[0] == String::class.java &&
+                p[1] == Long::class.javaPrimitiveType &&
+                p[2] == Long::class.javaPrimitiveType &&
+                p[3] == Int::class.javaPrimitiveType &&
+                p[4] == Int::class.javaPrimitiveType
+        } ?: error("ComputerEngine.getPackageInfoInternal(String,long,long,int,int) unavailable")
+        hookSinglePackageQuery(packageInfo, "getPackageInfoInternal", context, 0, 3, 4)
+
+        val applicationInfo = methods.firstOrNull { method ->
+            val p = method.parameterTypes
+            method.name == "getApplicationInfoInternal" && p.size == 4 &&
+                p[0] == String::class.java &&
+                p[1] == Long::class.javaPrimitiveType &&
+                p[2] == Int::class.javaPrimitiveType &&
+                p[3] == Int::class.javaPrimitiveType
+        } ?: error("ComputerEngine.getApplicationInfoInternal(String,long,int,int) unavailable")
+        hookSinglePackageQuery(applicationInfo, "getApplicationInfoInternal", context, 0, 2, 3)
+
+        var optionalHooks = 0
+        methods.firstOrNull { method ->
+            val p = method.parameterTypes
+            method.name == "getInstalledPackages" && p.size == 2 &&
+                p[0] == Long::class.javaPrimitiveType && p[1] == Int::class.javaPrimitiveType
+        }?.let {
+            hookPackageListQuery(it, "getInstalledPackages", context, 1, null)
+            optionalHooks++
+        }
+
+        methods.firstOrNull { method ->
+            val p = method.parameterTypes
+            method.name == "getInstalledApplications" && p.size == 4 &&
+                p[0] == Long::class.javaPrimitiveType && p[1] == Int::class.javaPrimitiveType &&
+                p[2] == Int::class.javaPrimitiveType && p[3] == Boolean::class.javaPrimitiveType
+        }?.let {
+            hookPackageListQuery(it, "getInstalledApplications", context, 1, 2)
+            optionalHooks++
+        }
+
+        methods.firstOrNull { method ->
+            val p = method.parameterTypes
+            method.name == "getPackagesHoldingPermissions" && p.size == 3 &&
+                p[0].isArray && p[0].componentType == String::class.java &&
+                p[1] == Long::class.javaPrimitiveType && p[2] == Int::class.javaPrimitiveType
+        }?.let {
+            hookPackageListQuery(it, "getPackagesHoldingPermissions", context, 2, null)
+            optionalHooks++
+        }
+
+        methods.firstOrNull { method ->
+            val p = method.parameterTypes
+            method.name == "getAppOpPermissionPackages" && p.size == 2 &&
+                p[0] == String::class.java && p[1] == Int::class.javaPrimitiveType
+        }?.let {
+            hookPackageNameArrayQuery(it, "getAppOpPermissionPackages", context, 1)
+            optionalHooks++
+        }
+
+        methods.firstOrNull { method ->
+            val p = method.parameterTypes
+            method.name == "getNamesForUids" && p.size == 1 &&
+                p[0] == IntArray::class.java
+        }?.let {
+            hookNamesForUidsQuery(it, "getNamesForUids", context)
+            optionalHooks++
+        }
+
+        methods.firstOrNull { method ->
+            val p = method.parameterTypes
+            method.name == "getNameForUid" && p.size == 1 &&
+                p[0] == Int::class.javaPrimitiveType
+        }?.let {
+            hookNameForUidQuery(it, "getNameForUid", context)
+            optionalHooks++
+        }
+
         runCatching {
-            val pms = loader.loadClass("com.android.server.pm.PackageManagerService")
-            val method = generateSequence(pms) { it.superclass }
-                .flatMap { it.declaredMethods.asSequence() }
-                .firstOrNull {
-                    it.name == "getArchivedPackageInternal" &&
-                        it.parameterTypes.isNotEmpty() && it.returnType != Void.TYPE
-                } ?: return
-            method.isAccessible = true
-            module.hook(method)
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .intercept { chain ->
-                    try {
-                        val uid = Binder.getCallingUid()
-                        val target = chain.args.firstOrNull() as? String
-                        val callers = packagesForUid(null, uid, context)
-                        val cfg = currentConfig(context)
-                        val targetUserId = chain.args.filterIsInstance<Int>().lastOrNull() ?: userIdFromUid(uid)
-                        val callerUserId = userIdFromUid(uid)
-                        val caller = callers.firstOrNull { name ->
-                            uid != SYSTEM_UID && target != null &&
-                                VisibilityConfigCodec.shouldHide(
-                                    cfg, name, target, systemApps, callerUserId, targetUserId
-                                )
-                        }
-                        if (caller != null && target != null) {
-                            onFiltered(context, caller, target, cfg.detailLog)
-                            null
-                        } else {
-                            chain.proceed()
-                        }
-                    } catch (error: Throwable) {
-                        log(Log.ERROR, "Archived package hook failed: $error")
+            val nativePms = loader.loadClass("com.android.server.pm.PackageManagerNative")
+            val nativeMethod = nativePms.declaredMethods.firstOrNull { method ->
+                method.name == "getNamesForUids" && method.parameterTypes.size == 1 &&
+                    method.parameterTypes[0] == IntArray::class.java
+            }
+            if (nativeMethod != null) {
+                hookNamesForUidsQuery(
+                    nativeMethod, "PackageManagerNative.getNamesForUids", context, emptyStringWhenHidden = true
+                )
+                optionalHooks++
+            }
+        }.onFailure {
+            log(Log.WARN, "PackageManagerNative.getNamesForUids unavailable: $it")
+        }
+
+        log(Log.INFO, "PackageManager query hooks installed: required=2 optional=$optionalHooks")
+    }
+
+    private fun hookSinglePackageQuery(
+        method: Method,
+        name: String,
+        context: Context,
+        packageArgIndex: Int,
+        callingUidArgIndex: Int,
+        targetUserArgIndex: Int
+    ) {
+        if (name in visibilityHookedMethods) return
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                try {
+                    val args = chain.args
+                    val target = args.getOrNull(packageArgIndex) as? String
+                    val callingUid = args.getOrNull(callingUidArgIndex) as? Int
+                    val targetUserId = args.getOrNull(targetUserArgIndex) as? Int
+                    val caller = if (target != null && callingUid != null) {
+                        hiddenCallerForUid(callingUid, target, targetUserId ?: userIdFromUid(callingUid), context)
+                    } else null
+                    if (caller != null) {
+                        onFiltered(context, caller, target!!, config.get().detailLog)
+                        null
+                    } else {
                         chain.proceed()
                     }
+                } catch (error: Throwable) {
+                    log(Log.WARN, "$name visibility check failed open: $error")
+                    chain.proceed()
                 }
+            }
+        visibilityHookedMethods += name
+        log(Log.INFO, "Hooked visibility query: $name")
+    }
+
+    private fun hookPackageListQuery(
+        method: Method,
+        name: String,
+        context: Context,
+        targetUserArgIndex: Int,
+        callingUidArgIndex: Int?
+    ) {
+        if (name in visibilityHookedMethods) return
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val args = chain.args
+                val callingUid = callingUidArgIndex?.let { args.getOrNull(it) as? Int }
+                    ?: Binder.getCallingUid()
+                val targetUserId = args.getOrNull(targetUserArgIndex) as? Int
+                    ?: userIdFromUid(callingUid)
+                val result = chain.proceed()
+                runCatching { filterPackageListResult(result, callingUid, targetUserId, context) }
+                    .onFailure { log(Log.WARN, "$name result filtering failed open: $it") }
+                    .getOrDefault(result)
+            }
+        visibilityHookedMethods += name
+        log(Log.INFO, "Hooked ComputerEngine.$name")
+    }
+
+    private fun hookPackageNameArrayQuery(
+        method: Method,
+        name: String,
+        context: Context,
+        targetUserArgIndex: Int
+    ) {
+        if (name in visibilityHookedMethods) return
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val args = chain.args
+                val callingUid = Binder.getCallingUid()
+                val targetUserId = args.getOrNull(targetUserArgIndex) as? Int
+                    ?: userIdFromUid(callingUid)
+                val result = chain.proceed()
+                val names = result as? Array<*> ?: return@intercept result
+                val callers = visibilityPackagesForUid(callingUid, context)
+                if (callers.isEmpty()) return@intercept result
+                val filtered = ArrayList<String>(names.size)
+                names.forEach { item ->
+                    val target = item as? String ?: return@forEach
+                    val caller = callers.firstOrNull {
+                        VisibilityConfigCodec.shouldHide(
+                            config.get(), it, target, systemApps,
+                            userIdFromUid(callingUid), targetUserId
+                        )
+                    }
+                    if (caller != null) {
+                        onFiltered(context, caller, target, config.get().detailLog)
+                    } else {
+                        filtered += target
+                    }
+                }
+                if (filtered.size == names.size) result else {
+                    val output = arrayOfNulls<String>(filtered.size)
+                    filtered.forEachIndexed { index, value -> output[index] = value }
+                    output
+                }
+            }
+        visibilityHookedMethods += name
+        log(Log.INFO, "Hooked ComputerEngine.$name")
+    }
+
+    private fun hookNamesForUidsQuery(
+        method: Method, name: String, context: Context, emptyStringWhenHidden: Boolean = false
+    ) {
+        if (name in visibilityHookedMethods) return
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val callingUid = Binder.getCallingUid()
+                val args = chain.args
+                val queriedUids = args.firstOrNull() as? IntArray
+                val result = chain.proceed()
+                val names = result as? Array<*> ?: return@intercept result
+                if (queriedUids == null || names.isEmpty()) return@intercept result
+                val output = arrayOfNulls<String>(names.size)
+                for (index in names.indices) {
+                    output[index] = names[index] as? String
+                    if (output[index].isNullOrEmpty()) continue
+                    val targetUid = queriedUids.getOrNull(index) ?: continue
+                    val targetPackages = visibilityPackagesForUid(targetUid, context)
+                    if (targetPackages.isEmpty()) continue
+                    var hiddenCaller: String? = null
+                    var hiddenTarget: String? = null
+                    for (target in targetPackages) {
+                        val caller = hiddenCallerForUid(
+                            callingUid, target, userIdFromUid(targetUid), context
+                        )
+                        if (caller != null) {
+                            hiddenCaller = caller
+                            hiddenTarget = target
+                            break
+                        }
+                    }
+                    if (hiddenCaller != null && hiddenTarget != null) {
+                        output[index] = ""
+                        onFiltered(context, hiddenCaller, hiddenTarget, config.get().detailLog)
+                    }
+                }
+                output
+            }
+        visibilityHookedMethods += name
+        log(Log.INFO, "Hooked ComputerEngine.$name")
+    }
+
+    private fun hookNameForUidQuery(method: Method, name: String, context: Context) {
+        if (name in visibilityHookedMethods) return
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val callingUid = Binder.getCallingUid()
+                val targetUid = chain.args.firstOrNull() as? Int
+                val result = chain.proceed()
+                if (targetUid == null || result !is String) return@intercept result
+                val targetPackages = visibilityPackagesForUid(targetUid, context)
+                val candidates = targetPackages.ifEmpty { arrayOf(result.removePrefix("shared:")) }
+                var hiddenCaller: String? = null
+                var hiddenTarget: String? = null
+                for (target in candidates) {
+                    val caller = hiddenCallerForUid(
+                        callingUid, target, userIdFromUid(targetUid), context
+                    )
+                    if (caller != null) {
+                        hiddenCaller = caller
+                        hiddenTarget = target
+                        break
+                    }
+                }
+                if (hiddenCaller != null && hiddenTarget != null) {
+                    onFiltered(context, hiddenCaller, hiddenTarget, config.get().detailLog)
+                    null
+                } else result
+            }
+        visibilityHookedMethods += name
+        log(Log.INFO, "Hooked ComputerEngine.$name")
+    }
+
+    private fun filterPackageListResult(
+        result: Any?,
+        callingUid: Int,
+        targetUserId: Int,
+        context: Context
+    ): Any? {
+        if (result == null) return null
+        val list = if (result is List<*>) {
+            result
+        } else {
+            val getter = generateSequence(result.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { it.name == "getList" && it.parameterTypes.isEmpty() }
+                ?: return result
+            runCatching {
+                getter.isAccessible = true
+                getter.invoke(result) as? List<*>
+            }.getOrNull() ?: return result
+        }
+        if (list.isEmpty()) return result
+        val filtered = ArrayList<Any?>(list.size)
+        list.forEach { item ->
+            val target = packageNameFromInfo(item)
+            if (target == null) {
+                filtered += item
+            } else {
+                val actualUserId = userIdFromInfo(item) ?: targetUserId
+                val caller = hiddenCallerForUid(callingUid, target, actualUserId, context)
+                if (caller == null) {
+                    filtered += item
+                } else {
+                    onFiltered(context, caller, target, config.get().detailLog)
+                }
+            }
+        }
+        if (filtered.size == list.size) return result
+        if (result is List<*>) return filtered
+        return runCatching {
+            val constructor = result.javaClass.declaredConstructors.firstOrNull { ctor ->
+                ctor.parameterTypes.size == 1 &&
+                    java.util.List::class.java.isAssignableFrom(ctor.parameterTypes[0])
+            } ?: return@runCatching result
+            constructor.isAccessible = true
+            constructor.newInstance(filtered)
+        }.getOrDefault(result)
+    }
+
+    private fun packageNameFromInfo(info: Any?, depth: Int = 0): String? {
+        if (info == null || depth > 4) return null
+        if (info is String) return info.takeIf { it.contains('.') }
+        val type = info.javaClass
+        if (type.name == "android.content.ComponentName") {
+            val method = runCatching { type.getMethod("getPackageName") }.getOrNull()
+            return runCatching { method?.invoke(info) as? String }.getOrNull()
+        }
+
+        val getter = generateSequence(type as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { it.name == "getPackageName" && it.parameterTypes.isEmpty() }
+        if (getter != null) {
+            val value = runCatching {
+                getter.isAccessible = true
+                getter.invoke(info) as? String
+            }.getOrNull()
+            if (!value.isNullOrBlank()) return value
+        }
+
+        for (fieldName in listOf("packageName", "mPackageName", "resolvePackageName")) {
+            val field = generateSequence(type as Class<*>?) { it.superclass }
+                .mapNotNull { candidate -> runCatching { candidate.getDeclaredField(fieldName) }.getOrNull() }
+                .firstOrNull() ?: continue
+            val value = runCatching {
+                field.isAccessible = true
+                field.get(info) as? String
+            }.getOrNull()
+            if (!value.isNullOrBlank()) return value
+        }
+
+        for (fieldName in listOf(
+            "serviceInfo", "activityInfo", "providerInfo", "applicationInfo",
+            "resolveInfo", "componentName", "mServiceInfo", "mApplicationInfo", "mResolveInfo"
+        )) {
+            val field = generateSequence(type as Class<*>?) { it.superclass }
+                .mapNotNull { candidate -> runCatching { candidate.getDeclaredField(fieldName) }.getOrNull() }
+                .firstOrNull()
+            val nested = if (field != null) {
+                runCatching {
+                    field.isAccessible = true
+                    field.get(info)
+                }.getOrNull()
+            } else {
+                val getterName = "get" + fieldName.removePrefix("m").replaceFirstChar { it.uppercase() }
+                val getter = generateSequence(type as Class<*>?) { it.superclass }
+                    .flatMap { it.declaredMethods.asSequence() }
+                    .firstOrNull { it.name == getterName && it.parameterTypes.isEmpty() }
+                runCatching {
+                    getter?.isAccessible = true
+                    getter?.invoke(info)
+                }.getOrNull()
+            } ?: continue
+            packageNameFromInfo(nested, depth + 1)?.let { return it }
+        }
+        return null
+    }
+
+    private fun userIdFromInfo(info: Any?, depth: Int = 0): Int? {
+        if (info == null || depth > 4) return null
+        if (info is ApplicationInfo) return userIdFromUid(info.uid)
+        for (fieldName in listOf(
+            "applicationInfo", "serviceInfo", "activityInfo", "providerInfo",
+            "resolveInfo", "mApplicationInfo", "mServiceInfo"
+        )) {
+            val field = generateSequence(info.javaClass as Class<*>?) { it.superclass }
+                .mapNotNull { candidate -> runCatching { candidate.getDeclaredField(fieldName) }.getOrNull() }
+                .firstOrNull()
+            val nested = if (field != null) {
+                runCatching {
+                    field.isAccessible = true
+                    field.get(info)
+                }.getOrNull()
+            } else {
+                val getterName = "get" + fieldName.removePrefix("m").replaceFirstChar { it.uppercase() }
+                val getter = generateSequence(info.javaClass as Class<*>?) { it.superclass }
+                    .flatMap { it.declaredMethods.asSequence() }
+                    .firstOrNull { it.name == getterName && it.parameterTypes.isEmpty() }
+                runCatching {
+                    getter?.isAccessible = true
+                    getter?.invoke(info)
+                }.getOrNull()
+            } ?: continue
+            userIdFromInfo(nested, depth + 1)?.let { return it }
+        }
+        val uidField = generateSequence(info.javaClass as Class<*>?) { it.superclass }
+            .mapNotNull { candidate -> runCatching { candidate.getDeclaredField("uid") }.getOrNull() }
+            .firstOrNull()
+        val uid = runCatching {
+            uidField?.isAccessible = true
+            uidField?.get(info) as? Int
+        }.getOrNull()
+        return uid?.takeIf { it >= 0 }?.let(::userIdFromUid)
+    }
+
+    private fun hiddenCallerForUid(
+        callingUid: Int,
+        target: String,
+        targetUserId: Int,
+        context: Context
+    ): String? {
+        if (callingUid == SYSTEM_UID || target.isBlank()) return null
+        val callers = visibilityPackagesForUid(callingUid, context)
+        if (callers.isEmpty()) return null
+        val cfg = config.get()
+        val callerUserId = userIdFromUid(callingUid)
+        return callers.firstOrNull { caller ->
+            VisibilityConfigCodec.shouldHide(
+                cfg, caller, target, systemApps, callerUserId, targetUserId
+            )
+        }
+    }
+
+    private fun visibilityPackagesForUid(uid: Int, context: Context): Array<String> {
+        if (uid == SYSTEM_UID || uid < 0) return emptyArray()
+        return visibilityUidPackages.computeIfAbsent(uid) {
+            packagesForUid(null, uid, context)
+        }
+    }
+
+    private fun installUsageStatsVisibilityHooks(loader: ClassLoader, context: Context) {
+        val serviceClass = loader.loadClass("com.android.server.usage.UsageStatsService\$BinderService")
+        val methods = generateSequence(serviceClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .distinctBy { it.toGenericString() }
+            .toList()
+
+        val queryStats = methods.firstOrNull {
+            it.name == "queryUsageStats" && it.returnType.name.contains("ParceledListSlice")
+        } ?: error("UsageStatsService.queryUsageStats unavailable")
+        hookPackageListQuery(
+            queryStats, "UsageStats.queryUsageStats", context, 4, null
+        )
+
+        val eventHelper = methods.firstOrNull {
+            it.name == "queryEventsHelper" && it.returnType.name == "android.app.usage.UsageEvents"
+        }
+        if (eventHelper != null) {
+            hookUsageEventsQuery(eventHelper, "UsageStats.queryEventsHelper", context)
+        } else {
+            listOf(
+                "queryEvents",
+                "queryEventsForUser",
+                "queryEventsWithFilter",
+                "queryEventsForPackageForUser"
+            ).forEach { methodName ->
+                methods.firstOrNull {
+                    it.name == methodName && it.returnType.name == "android.app.usage.UsageEvents"
+                }?.let { hookUsageEventsQuery(it, "UsageStats.$methodName", context) }
+            }
+        }
+
+        methods.firstOrNull {
+            it.name == "getAppStandbyBuckets" && it.returnType.name.contains("ParceledListSlice")
+        }?.let {
+            hookPackageListQuery(
+                it, "UsageStats.getAppStandbyBuckets", context, 1, null
+            )
+        }
+
+        methods.firstOrNull { it.name == "getAppStandbyBucket" }?.let { method ->
+            hookSingleUsagePackageQuery(method, "UsageStats.getAppStandbyBucket", context, false)
+        }
+        methods.firstOrNull { it.name == "isAppInactive" }?.let { method ->
+            hookSingleUsagePackageQuery(method, "UsageStats.isAppInactive", context, true)
+        }
+
+        log(Log.INFO, "UsageStats visibility hooks installed")
+    }
+
+    private fun usageQueryUserId(args: Array<Any?>, fallback: Int): Int {
+        val query = args.firstOrNull { it != null && it.javaClass.name.endsWith("UsageEventsQuery") }
+            ?: return args.filterIsInstance<Int>().lastOrNull() ?: fallback
+        val method = generateSequence(query.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { it.name == "getUserId" && it.parameterTypes.isEmpty() }
+        val userId = runCatching {
+            method?.isAccessible = true
+            method?.invoke(query) as? Int
+        }.getOrNull()
+        return userId?.takeIf { it >= 0 } ?: fallback
+    }
+
+    private fun hookUsageEventsQuery(method: Method, name: String, context: Context) {
+        if (name in visibilityHookedMethods) return
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val callingUid = Binder.getCallingUid()
+                val targetUserId = usageQueryUserId(chain.args, userIdFromUid(callingUid))
+                val result = chain.proceed()
+                runCatching {
+                    filterUsageEventsResult(result, callingUid, targetUserId, context)
+                }.onFailure {
+                    log(Log.WARN, "$name event filtering failed open: $it")
+                }.getOrDefault(result)
+            }
+        visibilityHookedMethods += name
+        log(Log.INFO, "Hooked visibility query: $name")
+    }
+
+    private fun hookSingleUsagePackageQuery(
+        method: Method,
+        name: String,
+        context: Context,
+        inactiveQuery: Boolean
+    ) {
+        if (name in visibilityHookedMethods) return
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val callingUid = Binder.getCallingUid()
+                val args = chain.args
+                val target = args.firstOrNull { it is String } as? String
+                val targetUserId = args.filterIsInstance<Int>().lastOrNull()
+                    ?: userIdFromUid(callingUid)
+                val caller = if (target != null) {
+                    hiddenCallerForUid(callingUid, target, targetUserId, context)
+                } else null
+                if (caller != null && target != null) {
+                    onFiltered(context, caller, target, config.get().detailLog)
+                    if (inactiveQuery) false
+                    else throw IllegalArgumentException(
+                        "Cannot get standby bucket for non existent package ($target)"
+                    )
+                } else {
+                    chain.proceed()
+                }
+            }
+        visibilityHookedMethods += name
+        log(Log.INFO, "Hooked visibility query: $name")
+    }
+
+    private fun filterUsageEventsResult(
+        result: Any?,
+        callingUid: Int,
+        targetUserId: Int,
+        context: Context
+    ): Any? {
+        if (result == null || callingUid == SYSTEM_UID) return result
+        val eventsField = findField(result.javaClass, "mEventsToWrite") ?: return result
+        @Suppress("UNCHECKED_CAST")
+        val events = runCatching {
+            eventsField.isAccessible = true
+            eventsField.get(result) as? List<Any?>
+        }.getOrNull() ?: return result
+        if (events.isEmpty()) return result
+
+        val filtered = ArrayList<Any?>(events.size)
+        var removed = 0
+        events.forEach { event ->
+            if (event == null) {
+                filtered += event
+            } else {
+                val targets = listOfNotNull(
+                    usageEventString(event, "getPackageName", "mPackage"),
+                    usageEventString(event, "getTaskRootPackage", "mTaskRootPackage")
+                ).distinct()
+                var matchedCaller: String? = null
+                var matchedTarget: String? = null
+                for (target in targets) {
+                    val caller = hiddenCallerForUid(callingUid, target, targetUserId, context)
+                    if (caller != null) {
+                        matchedCaller = caller
+                        matchedTarget = target
+                        break
+                    }
+                }
+                if (matchedCaller == null || matchedTarget == null) {
+                    filtered += event
+                } else {
+                    removed++
+                    onFiltered(context, matchedCaller, matchedTarget, config.get().detailLog)
+                }
+            }
+        }
+        if (removed == 0) return result
+
+        runCatching {
+            eventsField.set(result, filtered)
+            findField(result.javaClass, "mEventCount")?.let { countField ->
+                countField.isAccessible = true
+                countField.setInt(result, filtered.size)
+            }
+
+            val poolField = findField(result.javaClass, "mStringPool")
+            val oldPool = poolField?.let {
+                it.isAccessible = true
+                it.get(result) as? Array<*>
+            }
+            if (poolField != null && oldPool != null) {
+                val referenced = HashSet<String>()
+                filtered.forEach { event ->
+                    if (event != null) {
+                        usageEventString(event, "getPackageName", "mPackage")?.let(referenced::add)
+                        usageEventString(event, "getClassName", "mClass")?.let(referenced::add)
+                        usageEventString(event, "getTaskRootPackage", "mTaskRootPackage")?.let(referenced::add)
+                        usageEventString(event, "getTaskRootClass", "mTaskRootClass")?.let(referenced::add)
+                    }
+                }
+                val retained = oldPool.mapNotNull { it as? String }.filter { it in referenced }
+                val newPool = arrayOfNulls<String>(retained.size)
+                retained.forEachIndexed { index, value -> newPool[index] = value }
+                poolField.isAccessible = true
+                poolField.set(result, newPool)
+            }
+        }.onFailure {
+            log(Log.WARN, "Unable to update UsageEvents result: $it")
+            return result
+        }
+        log(Log.DEBUG, "Filtered $removed UsageEvents entries for uid=$callingUid")
+        return result
+    }
+
+    private fun usageEventString(event: Any, getterName: String, fieldName: String): String? {
+        val getter = generateSequence(event.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { it.name == getterName && it.parameterTypes.isEmpty() }
+        if (getter != null) {
+            val value = runCatching {
+                getter.isAccessible = true
+                getter.invoke(event) as? String
+            }.getOrNull()
+            if (!value.isNullOrBlank()) return value
+        }
+        val field = findField(event.javaClass, fieldName) ?: return null
+        return runCatching {
+            field.isAccessible = true
+            field.get(event) as? String
+        }.getOrNull()
+    }
+
+    private fun findField(type: Class<*>, name: String): Field? =
+        generateSequence(type) { it.superclass }
+            .mapNotNull { candidate -> runCatching { candidate.getDeclaredField(name) }.getOrNull() }
+            .firstOrNull()
+
+    private fun installAuxiliaryVisibilityHooks(loader: ClassLoader, context: Context) {
+        var installedCount = 0
+
+        fun hookClassMethods(
+            className: String,
+            methodNames: Set<String>,
+            label: String,
+            accept: (Method) -> Boolean = { true }
+        ) {
+            val type = runCatching { loader.loadClass(className) }.getOrNull()
+            if (type == null) {
+                log(Log.WARN, "$label service unavailable: $className")
+                return
+            }
+            val methods = generateSequence(type as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .filter {
+                    it.name in methodNames && accept(it) &&
+                        !Modifier.isAbstract(it.modifiers) && !Modifier.isStatic(it.modifiers)
+                }
+                .distinctBy { it.toGenericString() }
+                .toList()
+            methods.forEach { method ->
+                runCatching {
+                    if (method.returnType.isArray) {
+                        hookPackageArrayQuery(method, "$label.${method.name}(${method.parameterTypes.joinToString { it.simpleName }})", context)
+                    } else if (List::class.java.isAssignableFrom(method.returnType) ||
+                        method.returnType.name.contains("ParceledListSlice")
+                    ) {
+                        val intIndices = method.parameterTypes.indices.filter {
+                            method.parameterTypes[it] == Int::class.javaPrimitiveType
+                        }
+                        val callingUidIndex = when (method.name) {
+                            "applyPostResolutionFilter", "queryContentProviders" -> intIndices.firstOrNull()
+                            else -> null
+                        }
+                        hookPackageListQuery(
+                            method, "$label.${method.name}(${method.parameterTypes.joinToString { it.simpleName }})", context,
+                            (if (label == "InputMethodManager") intIndices.firstOrNull() else intIndices.lastOrNull()) ?: -1,
+                            callingUidIndex
+                        )
+                    } else if (method.returnType == Boolean::class.javaPrimitiveType ||
+                        method.returnType == Boolean::class.java
+                    ) {
+                        hookBooleanPackageQuery(method, "$label.${method.name}(${method.parameterTypes.joinToString { it.simpleName }})", context)
+                    } else if (method.returnType == String::class.java) {
+                        hookStringPackageQuery(method, "$label.${method.name}(${method.parameterTypes.joinToString { it.simpleName }})", context)
+                    } else if (method.returnType.name == "android.content.ComponentName") {
+                        hookComponentPackageQuery(method, "$label.${method.name}(${method.parameterTypes.joinToString { it.simpleName }})", context)
+                    } else {
+                        return@forEach
+                    }
+                    installedCount++
+                }.onFailure {
+                    log(Log.WARN, "Unable to hook $label.${method.name}(${method.parameterTypes.joinToString { it.simpleName }}): $it")
+                }
+            }
+            log(Log.INFO, "$label visibility methods hooked=${methods.size}")
+        }
+
+        hookClassMethods(
+            "com.android.server.devicepolicy.DevicePolicyManagerService",
+            setOf(
+                "getActiveAdmins", "isAdminActive",
+                "getDeviceOwnerPackageName", "getProfileOwnerPackage",
+                "getDeviceOwnerComponent", "getProfileOwnerComponent"
+            ),
+            "DevicePolicyManager"
+        )
+        hookClassMethods(
+            "com.android.server.devicepolicy.Owners",
+            setOf("getDeviceOwnerComponent", "getProfileOwnerComponent", "getDeviceOwnerPackageName", "getProfileOwnerPackage"),
+            "DevicePolicyOwners"
+        )
+        hookClassMethods(
+            "com.android.server.accessibility.AccessibilityManagerService",
+            setOf(
+                "getInstalledAccessibilityServiceList",
+                "getEnabledAccessibilityServiceList"
+            ),
+            "AccessibilityManager"
+        )
+        hookClassMethods(
+            "com.android.server.accounts.AccountManagerService",
+            setOf("getAuthenticatorTypes"),
+            "AccountManager"
+        )
+        hookClassMethods(
+            "com.android.server.content.SyncManager",
+            setOf("getSyncAdapterTypes"),
+            "SyncManager"
+        )
+        hookClassMethods(
+            "com.android.server.inputmethod.InputMethodManagerService",
+            setOf("getInputMethodList", "getEnabledInputMethodList"),
+            "InputMethodManager"
+        )
+        hookClassMethods(
+            "com.android.server.pm.ComputerEngine",
+            setOf("applyPostResolutionFilter", "queryContentProviders"),
+            "PackageResolution"
+        )
+        if (installedCount == 0) {
+            error("No auxiliary app visibility query methods could be hooked")
+        }
+        log(Log.INFO, "Auxiliary app visibility hooks installed=$installedCount")
+    }
+
+    private fun hookPackageArrayQuery(method: Method, name: String, context: Context) {
+        if (name in visibilityHookedMethods) return
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val callingUid = Binder.getCallingUid()
+                val targetUserId = chain.args.filterIsInstance<Int>().lastOrNull()
+                    ?: userIdFromUid(callingUid)
+                val result = chain.proceed()
+                runCatching {
+                    filterPackageArrayResult(result, callingUid, targetUserId, context)
+                }.onFailure {
+                    log(Log.WARN, "$name result filtering failed open: $it")
+                }.getOrDefault(result)
+            }
+        visibilityHookedMethods += name
+        log(Log.INFO, "Hooked visibility query: $name")
+    }
+
+    private fun filterPackageArrayResult(
+        result: Any?,
+        callingUid: Int,
+        targetUserId: Int,
+        context: Context
+    ): Any? {
+        if (result == null || !result.javaClass.isArray) return result
+        val length = java.lang.reflect.Array.getLength(result)
+        if (length == 0) return result
+        val retained = ArrayList<Any?>(length)
+        for (index in 0 until length) {
+            val item = java.lang.reflect.Array.get(result, index)
+            if (item == null) {
+                retained += null
+                continue
+            }
+            val target = packageNameFromInfo(item)
+            if (target == null) {
+                retained += item
+                continue
+            }
+            val actualUserId = userIdFromInfo(item) ?: targetUserId
+            val caller = hiddenCallerForUid(callingUid, target, actualUserId, context)
+            if (caller == null) retained += item
+            else onFiltered(context, caller, target, config.get().detailLog)
+        }
+        if (retained.size == length) return result
+        val output = java.lang.reflect.Array.newInstance(result.javaClass.componentType, retained.size)
+        retained.forEachIndexed { index, item ->
+            java.lang.reflect.Array.set(output, index, item)
+        }
+        return output
+    }
+
+    private fun hookBooleanPackageQuery(method: Method, name: String, context: Context) {
+        if (name in visibilityHookedMethods) return
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val original = chain.proceed()
+                if (original != true) return@intercept original
+                val callingUid = Binder.getCallingUid()
+                val target = chain.args.firstOrNull { it != null && it.javaClass.name == "android.content.ComponentName" }
+                    ?.let(::packageNameFromInfo)
+                    ?: chain.args.firstOrNull { it is String } as? String
+                    ?: return@intercept original
+                val targetUserId = chain.args.filterIsInstance<Int>().lastOrNull()
+                    ?: userIdFromUid(callingUid)
+                val caller = hiddenCallerForUid(
+                    callingUid, target, targetUserId, context
+                )
+                if (caller != null) {
+                    onFiltered(context, caller, target, config.get().detailLog)
+                    false
+                } else original
+            }
+        visibilityHookedMethods += name
+        log(Log.INFO, "Hooked visibility query: $name")
+    }
+
+    private fun hookStringPackageQuery(method: Method, name: String, context: Context) {
+        if (name in visibilityHookedMethods) return
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val original = chain.proceed()
+                val result = original as? String ?: return@intercept original
+                val callingUid = Binder.getCallingUid()
+                val caller = hiddenCallerForUid(
+                    callingUid, result, userIdFromUid(callingUid), context
+                )
+                if (caller != null) {
+                    onFiltered(context, caller, result, config.get().detailLog)
+                    null
+                } else result
+            }
+        visibilityHookedMethods += name
+        log(Log.INFO, "Hooked visibility query: $name")
+    }
+
+    private fun hookComponentPackageQuery(method: Method, name: String, context: Context) {
+        if (name in visibilityHookedMethods) return
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val result = chain.proceed() ?: return@intercept null
+                val target = packageNameFromInfo(result) ?: return@intercept result
+                val callingUid = Binder.getCallingUid()
+                val caller = hiddenCallerForUid(
+                    callingUid, target, userIdFromUid(callingUid), context
+                )
+                if (caller != null) {
+                    onFiltered(context, caller, target, config.get().detailLog)
+                    null
+                } else result
+            }
+        visibilityHookedMethods += name
+        log(Log.INFO, "Hooked visibility query: $name")
+    }
+
+    private fun installArchivedPackageHook(loader: ClassLoader, context: Context) {
+        runCatching {
+            val candidates = listOf(
+                "com.android.server.pm.PackageManagerService",
+                "com.android.server.pm.PackageManagerService\$IPackageManagerImpl"
+            )
+            val methods = candidates.flatMap { className ->
+                val type = runCatching { loader.loadClass(className) }.getOrNull()
+                    ?: return@flatMap emptyList()
+                generateSequence(type as Class<*>?) { it.superclass }
+                    .flatMap { it.declaredMethods.asSequence() }
+                    .filter {
+                        it.name in setOf("getArchivedPackageInternal", "getArchivedPackage") &&
+                            it.parameterTypes.isNotEmpty() && it.returnType != Void.TYPE
+                    }.toList()
+            }.distinctBy { it.toGenericString() }
+            if (methods.isEmpty()) error("Archived package query methods unavailable")
+            methods.forEach { method ->
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        try {
+                            val uid = Binder.getCallingUid()
+                            val target = chain.args.firstOrNull { it is String } as? String
+                            val callers = packagesForUid(null, uid, context)
+                            val cfg = currentConfig(context)
+                            val targetUserId = chain.args.filterIsInstance<Int>().lastOrNull()
+                                ?: userIdFromUid(uid)
+                            val callerUserId = userIdFromUid(uid)
+                            val caller = callers.firstOrNull { name ->
+                                uid != SYSTEM_UID && target != null &&
+                                    VisibilityConfigCodec.shouldHide(
+                                        cfg, name, target, systemApps, callerUserId, targetUserId
+                                    )
+                            }
+                            if (caller != null && target != null) {
+                                onFiltered(context, caller, target, cfg.detailLog)
+                                null
+                            } else {
+                                chain.proceed()
+                            }
+                        } catch (error: Throwable) {
+                            log(Log.ERROR, "Archived package hook failed: $error")
+                            chain.proceed()
+                        }
+                    }
+            }
+            log(Log.INFO, "Archived package hooks installed: ${methods.size}")
         }.onFailure {
             log(Log.WARN, "Archived-package hook unavailable: $it")
             throw it
@@ -2320,6 +3315,18 @@ internal class SystemServerHook(private val module: XposedModule) {
         if (count % 100 == 0 || detailed || previous != caller) {
             log(if (detailed) Log.DEBUG else Log.INFO,
                 "Filtered app visibility: caller=$caller target=$target count=$count")
+        }
+        if (count % 100 == 0 && filterCountPublicationPending.compareAndSet(false, true)) {
+            cleanupHandler.post {
+                try {
+                    val extras = android.os.Bundle().apply { putInt("count", filterCount.get()) }
+                    context.contentResolver.call(ConfigStore.CONFIG_URI, "setFilterCount", null, extras)
+                } catch (error: Throwable) {
+                    log(Log.WARN, "Unable to publish app visibility filter count: $error")
+                } finally {
+                    filterCountPublicationPending.set(false)
+                }
+            }
         }
     }
 

@@ -12,7 +12,8 @@ data class AppRule(
     val useWhitelist: Boolean = false,
     val excludeSystemApps: Boolean = true,
     val applyTemplates: Set<String> = emptySet(),
-    val extraAppList: Set<String> = emptySet()
+    val extraAppList: Set<String> = emptySet(),
+    val extraOppositeAppList: Set<String> = emptySet()
 )
 
 data class VisibilityConfig(
@@ -42,11 +43,21 @@ object VisibilityConfigCodec {
             val scopeJson = root.optJSONObject("scope") ?: JSONObject()
             scopeJson.keys().forEach { packageName ->
                 val item = scopeJson.optJSONObject(packageName) ?: return@forEach
+                val selectedTemplates = item.optJSONArray("applyTemplates").toStringSet()
+                val useWhitelist = item.optBoolean("useWhitelist", false) ||
+                    selectedTemplates.any { templates[it]?.isWhitelist == true }
+                val legacyOpposite = if (useWhitelist) {
+                    selectedTemplates.filter { templates[it]?.isWhitelist == false }
+                        .flatMap { templates[it]?.appList.orEmpty() }
+                } else emptyList()
                 scope[userScoped(packageName)] = AppRule(
-                    useWhitelist = item.optBoolean("useWhitelist", false),
+                    useWhitelist = useWhitelist,
                     excludeSystemApps = item.optBoolean("excludeSystemApps", true),
-                    applyTemplates = item.optJSONArray("applyTemplates").toStringSet(),
-                    extraAppList = item.optJSONArray("extraAppList").toStringSet().map { userScoped(it) }.toSet()
+                    applyTemplates = selectedTemplates.filter { templates[it]?.isWhitelist == useWhitelist }.toSet(),
+                    extraAppList = item.optJSONArray("extraAppList").toStringSet().map { userScoped(it) }.toSet(),
+                    extraOppositeAppList = (
+                        item.optJSONArray("extraOppositeAppList").toStringSet() + legacyOpposite
+                    ).map { userScoped(it) }.toSet()
                 )
             }
 
@@ -81,7 +92,8 @@ object VisibilityConfigCodec {
                 .put("useWhitelist", item.useWhitelist)
                 .put("excludeSystemApps", item.excludeSystemApps)
                 .put("applyTemplates", item.applyTemplates.toJsonArray())
-                .put("extraAppList", item.extraAppList.toJsonArray()))
+                .put("extraAppList", item.extraAppList.toJsonArray())
+                .put("extraOppositeAppList", item.extraOppositeAppList.toJsonArray()))
         }
 
         root.put("templates", templateJson)
@@ -108,26 +120,20 @@ object VisibilityConfigCodec {
         val targetKey = "$targetUserId:$target"
         val targetKeys = setOf(targetKey, target)
         val rule = config.scope[callerKey] ?: config.scope[caller] ?: return false
-        val templates = rule.applyTemplates.mapNotNull(config.templates::get)
-        val whitelistTemplates = templates.filter { it.isWhitelist }
-        val blacklistTemplates = templates.filterNot { it.isWhitelist }
-        val whitelistActive = rule.useWhitelist || whitelistTemplates.isNotEmpty()
+        if (targetKeys.any { it in rule.extraAppList }) return !rule.useWhitelist
+        if (targetKeys.any { it in rule.extraOppositeAppList }) return rule.useWhitelist
 
-        if (whitelistActive && rule.excludeSystemApps &&
+        for (templateName in rule.applyTemplates) {
+            val template = config.templates[templateName] ?: continue
+            if (template.isWhitelist != rule.useWhitelist) continue
+            if (targetKeys.any { it in template.appList }) return !rule.useWhitelist
+        }
+
+        if (rule.useWhitelist && rule.excludeSystemApps &&
             (target in systemApps || targetKey in systemApps)
         ) return false
 
-        val allowed = buildSet {
-            if (whitelistActive) addAll(rule.extraAppList)
-            whitelistTemplates.forEach { addAll(it.appList) }
-        }
-        val denied = buildSet {
-            if (!whitelistActive) addAll(rule.extraAppList)
-            blacklistTemplates.forEach { addAll(it.appList) }
-        }
-
-        if (whitelistActive && targetKeys.none { it in allowed }) return true
-        return targetKeys.any { it in denied }
+        return rule.useWhitelist
     }
 
     private fun userScoped(value: String): String =
@@ -158,6 +164,7 @@ object VisibilityConfigCodec {
         "com.android.providers.downloads", "com.android.providers.downloads.ui",
         "com.android.providers.media", "com.android.providers.media.module",
         "com.android.providers.settings", "com.google.android.webview",
-        "com.google.android.providers.media.module"
+        "com.google.android.providers.media.module",
+        "com.google.android.permissioncontroller", "com.miui.securitycenter"
     )
 }

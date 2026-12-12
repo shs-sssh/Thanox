@@ -3,10 +3,12 @@ package com.shellsin.applistvisibility
 import android.content.Context
 import android.net.Uri
 import org.json.JSONArray
+import org.json.JSONObject
 
 data class InstalledAppsSnapshotStatus(
     val userIds: List<Int> = emptyList(),
-    val failedUserIds: List<Int> = emptyList()
+    val failedUserIds: List<Int> = emptyList(),
+    val userLabels: Map<Int, String> = emptyMap()
 )
 data class InstalledAppSnapshot(
     val packageName: String,
@@ -70,9 +72,18 @@ object ConfigStore {
             val result = context.contentResolver.call(
                 CONFIG_URI, "getInstalledAppsSnapshotStatus", null, null
             ) ?: return@runCatching InstalledAppsSnapshotStatus()
+            val labels = runCatching {
+                val json = JSONObject(result.getString("userLabelsJson").orEmpty())
+                buildMap {
+                    json.keys().forEach { key ->
+                        key.toIntOrNull()?.let { id -> put(id, json.optString(key, "用户 $id")) }
+                    }
+                }
+            }.getOrDefault(emptyMap())
             InstalledAppsSnapshotStatus(
                 userIds = result.getIntegerArrayList("userIds").orEmpty().distinct().sorted(),
-                failedUserIds = result.getIntegerArrayList("failedUserIds").orEmpty().distinct().sorted()
+                failedUserIds = result.getIntegerArrayList("failedUserIds").orEmpty().distinct().sorted(),
+                userLabels = labels
             )
         }.getOrDefault(InstalledAppsSnapshotStatus())
 

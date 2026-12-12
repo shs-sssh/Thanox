@@ -151,6 +151,7 @@ class ConfigProvider : ContentProvider() {
                     prefs.getStringSet("installed_apps_failed_user_ids", emptySet()).orEmpty()
                         .mapNotNull { it.toIntOrNull() }.sorted()
                 ))
+                putString("userLabelsJson", prefs.getString("installed_apps_user_labels", "{}"))
             }
             "setInstalledAppsSnapshot" -> Bundle().apply {
                 if (Binder.getCallingUid() != 1000) {
@@ -164,10 +165,13 @@ class ConfigProvider : ContentProvider() {
                             .map { it.toString() }.toSet()
                         val failedUserIds = extras?.getIntegerArrayList("failedUserIds").orEmpty()
                             .map { it.toString() }.toSet()
+                        val userLabelsJson = extras?.getString("userLabelsJson").orEmpty()
+                            .ifBlank { "{}" }
                         check(prefs.edit()
                             .putString("installed_apps_snapshot", json)
                             .putStringSet("installed_apps_user_ids", userIds)
                             .putStringSet("installed_apps_failed_user_ids", failedUserIds)
+                            .putString("installed_apps_user_labels", userLabelsJson)
                             .commit())
                         requireNotNull(context).contentResolver.notifyChange(ConfigStore.CONFIG_URI, null)
                         putBoolean("ok", true)
