@@ -68,6 +68,19 @@ object FeaturePolicyEngine {
         return rule == "DENY"
     }
 
+    fun shouldBlockBackgroundProcessStart(
+        config: ThanoxFeatureConfig,
+        target: PackageUser,
+        isFromBackground: Boolean,
+        targetIsForeground: Boolean
+    ): Boolean {
+        if (!config.backgroundStartEnabled || !isFromBackground || targetIsForeground) return false
+        if (target.key in config.backgroundStartAllowed || target.packageName in config.backgroundStartAllowed) return false
+        if (target.key in config.backgroundStartBlocked || target.packageName in config.backgroundStartBlocked) return true
+        return config.smartStandbyEnabled &&
+            (target.key in config.smartStandbyPackages || target.packageName in config.smartStandbyPackages)
+    }
+
     fun shouldRunScreenOffCleanup(config: ThanoxFeatureConfig, app: CleanupContext): Boolean {
         if (!config.backgroundRunningEnabled || app.isSystemOrCritical || app.hasForegroundService) return false
         val key = app.packageRef.key
