@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -76,6 +77,37 @@ internal enum class AppListFilter(val title: String) {
     THIRD_PARTY("第三方应用"),
     SYSTEM("系统应用"),
     ALL("全部应用")
+}
+
+
+@Composable
+internal fun AppTypeTabs(
+    selected: AppListFilter,
+    thirdPartyCount: Int,
+    systemCount: Int,
+    allCount: Int,
+    onSelected: (AppListFilter) -> Unit
+) {
+    val counts = listOf(thirdPartyCount, systemCount, allCount)
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AppListFilter.entries.forEachIndexed { index, filter ->
+            TextButton(
+                onClick = { onSelected(filter) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    "${filter.title} (${counts[index]})",
+                    color = if (selected == filter) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
 }
 
 private enum class AppSort(val title: String) {
