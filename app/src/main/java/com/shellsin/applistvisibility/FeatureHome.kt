@@ -128,7 +128,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         FeatureEntry.PRIVACY -> config.privacyEnabled
         else -> false
     }
-    val selectedPackages = when (entry) {
+    val privacyProfile = config.identityProfiles.firstOrNull { it.id == "default" }\n    var identityValues by remember(privacyProfile) { mutableStateOf(privacyProfile?.values ?: emptyMap()) }\n\n    val selectedPackages = when (entry) {
         FeatureEntry.BACKGROUND_START -> config.backgroundStartBlocked + config.backgroundStartAllowed
         FeatureEntry.BACKGROUND_RUNNING -> config.backgroundRunningKeep
         FeatureEntry.TASK_CLEANUP -> config.taskCleanupPackages
@@ -261,7 +261,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                             Text(app.label)
                             Text(app.packageName, style = MaterialTheme.typography.bodySmall)
                         }
-                        Switch(checked = app.packageName in selectedPackages, onCheckedChange = { togglePackage(app.packageName) })
+                        if (entry == FeatureEntry.SENSORS && app.packageName in selectedPackages) {\n                            val mode = config.sensorModes[app.packageName] ?: FeaturePolicyEngine.SensorMode.ALWAYS.value\n                            TextButton(onClick = {\n                                val next = if (mode == FeaturePolicyEngine.SensorMode.ALWAYS.value) FeaturePolicyEngine.SensorMode.ON_START.value else FeaturePolicyEngine.SensorMode.ALWAYS.value\n                                persist(config.copy(sensorModes = config.sensorModes + (app.packageName to next)))\n                            }) { Text(if (mode == FeaturePolicyEngine.SensorMode.ON_START.value) "启动六秒" else "始终关闭") }\n                        }\n                        Switch(checked = app.packageName in selectedPackages, onCheckedChange = { togglePackage(app.packageName) })
                     }
                 }
             }
