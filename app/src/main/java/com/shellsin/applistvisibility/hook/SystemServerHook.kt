@@ -511,11 +511,7 @@ internal class SystemServerHook(private val module: XposedModule) {
 
             val activityManager = context.getSystemService(ActivityManager::class.java)
                 ?: error("ActivityManager unavailable")
-            val uid = runCatching {
-                context.packageManager.javaClass.getMethod(
-                    "getPackageUidAsUser", String::class.java, Int::class.javaPrimitiveType
-                ).invoke(context.packageManager, packageName, userId) as Int
-            }.getOrElse { context.packageManager.getPackageUid(packageName, 0) }
+            val uid = packageUidForUser(context, packageName, userId) ?: return
             val process = activityManager.runningAppProcesses.orEmpty().firstOrNull { it.uid == uid }
             if (cfg.standbyBypassVisibleWindows &&
                 process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE } == true
@@ -527,15 +523,18 @@ internal class SystemServerHook(private val module: XposedModule) {
             if (cfg.standbyStopServices) {
                 @Suppress("DEPRECATION")
                 activityManager.getRunningServices(1000).orEmpty()
-                    .filter { it.service.packageName == packageName && !it.foreground }
+                    .filter { it.service.packageName == packageName && it.uid == uid && !it.foreground }
                     .forEach { service ->
-                        context.stopService(Intent().setComponent(service.service))
+                        val serviceIntent = Intent().setComponent(service.service)
+                        if (userId == 0) context.stopService(serviceIntent)
+                        else stopServiceAsUser(context, serviceIntent, userId)
                     }
             }
             if (cfg.standbyMarkInactive) {
                 runCatching {
                     val usage = context.getSystemService(android.app.usage.UsageStatsManager::class.java)
                         ?: error("UsageStatsManager unavailable")
+                    if (userId != 0) error("setAppInactive API is not user-scoped; skip user=$userId")
                     usage.javaClass.getMethod("setAppInactive", String::class.java, Boolean::class.javaPrimitiveType)
                         .invoke(usage, packageName, true)
                 }.onFailure { log(Log.WARN, "Unable to mark $packageName inactive: $it") }
@@ -796,11 +795,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 }
             }.getOrNull()
             if (cfg.taskSkipVpn && vpnActive == null) return
-            val packageUid = runCatching {
-                context.packageManager.javaClass.getMethod(
-                    "getPackageUidAsUser", String::class.java, Int::class.javaPrimitiveType
-                ).invoke(context.packageManager, pkg, userId) as Int
-            }.getOrElse { context.packageManager.getPackageUid(pkg, 0) }
+            val packageUid = packageUidForUser(context, pkg, userId) ?: return
             val process = context.getSystemService(ActivityManager::class.java)?.runningAppProcesses
                 ?.firstOrNull { it.uid == packageUid }
             val state = FeaturePolicyEngine.CleanupContext(
@@ -808,7 +803,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 hasAudioFocus = packageUid in audioUids.orEmpty(),
                 hasNotification = pkg in notifications.orEmpty(),
                 hasVpn = vpnActive == true,
-                isSystemOrCritical = packageUid < 10_000,
+                isSystemOrCritical = packageUid < 10_000 || pkg in systemApps,
                 hasForegroundService = process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE } == true
             )
             if (FeaturePolicyEngine.shouldRunTaskRemovalCleanup(cfg, state)) {
@@ -816,6 +811,24 @@ internal class SystemServerHook(private val module: XposedModule) {
                 log(Log.INFO, "Task-removal cleanup requested for $pkg user=$userId")
             }
         }.onFailure { log(Log.WARN, "Task-removal cleanup failed safely: $it") }
+    }
+
+    private fun packageUidForUser(context: Context, packageName: String, userId: Int): Int? =
+        runCatching {
+            context.packageManager.javaClass.getMethod(
+                "getPackageUidAsUser", String::class.java, Int::class.javaPrimitiveType
+            ).invoke(context.packageManager, packageName, userId) as Int
+        }.recoverCatching {
+            if (userId == 0) context.packageManager.getPackageUid(packageName, 0)
+            else throw IllegalStateException("PackageManager cannot resolve $packageName for user $userId")
+        }.getOrNull()
+
+    private fun stopServiceAsUser(context: Context, intent: Intent, userId: Int) {
+        val userHandleClass = Class.forName("android.os.UserHandle")
+        val userHandle = userHandleClass.getMethod("of", Int::class.javaPrimitiveType).invoke(null, userId)
+        val method = Context::class.java.getDeclaredMethod("stopServiceAsUser", Intent::class.java, userHandleClass)
+            .apply { isAccessible = true }
+        method.invoke(context, intent, userHandle)
     }
 
     private fun forceStopPackage(packageName: String, userId: Int, reason: String) {
@@ -921,7 +934,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         hasAudioFocus = process.uid in audioUids.orEmpty(),
                         hasNotification = pkg in notifications.orEmpty(),
                         hasRecentTask = pkg in recent.orEmpty(),
-                        isSystemOrCritical = process.uid < 10_000,
+                        isSystemOrCritical = process.uid < 10_000 || pkg in systemApps,
                         hasForegroundService = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
                     )
                     if (FeaturePolicyEngine.shouldRunScreenOffCleanup(cfg, state)) {
@@ -1036,7 +1049,9 @@ internal class SystemServerHook(private val module: XposedModule) {
         runCatching {
             @Suppress("DEPRECATION")
             context.packageManager.getInstalledApplications(0)
-                .filter { it.flags and ApplicationInfo.FLAG_SYSTEM != 0 }
+                .filter {
+                    it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                }
                 .mapTo(hashSetOf()) { it.packageName }
         }.getOrDefault(emptySet())
 
