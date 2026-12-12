@@ -52,6 +52,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     @Volatile private var activeServicesInstance: Any? = null
     @Volatile private var wakeLockSnapshotPending = false
     private val lastLoggedCaller = AtomicReference<String?>(null)
+    @Volatile private var systemServerClassLoader: ClassLoader? = null
     @Volatile private var installed = false
     @Volatile private var taskCallbackInstalled = false
     @Volatile private var taskConstructorHooksInstalled = false
@@ -75,6 +76,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private var systemApps: Set<String> = emptySet()
 
     fun start(loader: ClassLoader) {
+        systemServerClassLoader = loader
         try {
             install(loader)
         } catch (error: Throwable) {
@@ -200,19 +202,7 @@ internal class SystemServerHook(private val module: XposedModule) {
 
     private fun publishInstalledAppsSnapshot(context: Context) {
         runCatching {
-            val userManager = context.getSystemService(android.os.UserManager::class.java)
-                ?: error("UserManager unavailable")
-            val usersMethod = generateSequence(userManager.javaClass as Class<*>?) { it.superclass }
-                .flatMap { it.declaredMethods.asSequence() }
-                .firstOrNull { it.name == "getUsers" && it.parameterTypes.size <= 1 }
-                ?.apply { isAccessible = true }
-                ?: error("UserManager.getUsers unavailable")
-            val users = when (usersMethod.parameterTypes.size) {
-                0 -> usersMethod.invoke(userManager)
-                1 -> usersMethod.invoke(userManager, false)
-                else -> null
-            } as? List<*> ?: emptyList<Any>()
-            val userIds = (users.mapNotNull { it?.let { info -> readIntField(info, "id") } } + 0).distinct().sorted()
+            val userIds = resolveAllUserIds(context)
 
             val pm = context.packageManager
             val installedMethod = generateSequence(pm.javaClass as Class<*>?) { it.superclass }
@@ -315,19 +305,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 )
             )
             runCatching {
-                val userManager = context.getSystemService(android.os.UserManager::class.java)
-                    ?: error("UserManager unavailable for Android ID snapshot")
-                val usersMethod = generateSequence(userManager.javaClass as Class<*>?) { it.superclass }
-                    .flatMap { it.declaredMethods.asSequence() }
-                    .firstOrNull { it.name == "getUsers" && it.parameterTypes.size <= 1 }
-                    ?.apply { isAccessible = true }
-                    ?: error("UserManager.getUsers unavailable")
-                val users = when (usersMethod.parameterTypes.size) {
-                    0 -> usersMethod.invoke(userManager)
-                    1 -> usersMethod.invoke(userManager, false)
-                    else -> null
-                } as? List<*> ?: emptyList<Any>()
-                val userIds = (users.mapNotNull { it?.let { info -> readIntField(info, "id") } } + 0).distinct()
+                val userIds = resolveAllUserIds(context)
                 val secure = Class.forName("android.provider.Settings\$Secure")
                 val getter = secure.getDeclaredMethod(
                     "getStringForUser",
@@ -1883,8 +1861,86 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.onFailure { log(Log.ERROR, "Screen-off cleanup failed safely: $it") }
     }
 
-    private fun isSystemOrCritical(context: Context, uid: Int, packageName: String): Boolean {
-        if (uid < 0 || uid % 100_000 < 10_000 || packageName in systemApps) return true
+    private fun resolveAllUserIds(context: Context): List<Int> {
+        val userIds = linkedSetOf(0)
+        val loader = systemServerClassLoader ?: context.classLoader
+
+        fun addIds(value: Any?) {
+            when (value) {
+                is IntArray -> value.filterTo(userIds) { it >= 0 }
+                is Iterable<*> -> value.forEach { item ->
+                    when (item) {
+                        is Number -> item.toInt().takeIf { it >= 0 }?.let(userIds::add)
+                        null -> Unit
+                        else -> readIntField(item, "id")?.takeIf { it >= 0 }?.let(userIds::add)
+                    }
+                }
+            }
+        }
+
+        var userManagerInternal: Any? = null
+        runCatching {
+            val localServices = loader.loadClass("com.android.server.LocalServices")
+            val internalClass = loader.loadClass("com.android.server.pm.UserManagerInternal")
+            val getService = localServices.getDeclaredMethod("getService", Class::class.java)
+                .apply { isAccessible = true }
+            userManagerInternal = getService.invoke(null, internalClass)
+                ?: error("UserManagerInternal local service unavailable")
+            val getUserIds = generateSequence(userManagerInternal!!.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { it.name == "getUserIds" && it.parameterTypes.isEmpty() }
+                ?.apply { isAccessible = true }
+                ?: error("UserManagerInternal.getUserIds unavailable")
+            addIds(getUserIds.invoke(userManagerInternal))
+        }.onFailure { log(Log.WARN, "UserManagerInternal user enumeration unavailable: $it") }
+
+        if (userManagerInternal != null) {
+            val getProfileIds = generateSequence(userManagerInternal!!.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { method ->
+                    method.name == "getProfileIds" && method.parameterTypes.size == 2 &&
+                        method.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                        method.parameterTypes[1] == Boolean::class.javaPrimitiveType
+                }?.apply { isAccessible = true }
+            if (getProfileIds != null) {
+                userIds.toList().forEach { parentId ->
+                    runCatching { addIds(getProfileIds.invoke(userManagerInternal, parentId, false)) }
+                        .onFailure { log(Log.WARN, "Unable to enumerate profiles for user=$parentId: $it") }
+                }
+            } else {
+                log(Log.WARN, "UserManagerInternal.getProfileIds(userId, enabledOnly) unavailable")
+            }
+        }
+
+        runCatching {
+            val userManager = context.getSystemService(android.os.UserManager::class.java)
+                ?: error("UserManager unavailable")
+            val getProfileIds = generateSequence(userManager.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { method ->
+                    method.name == "getProfileIds" && method.parameterTypes.size == 2 &&
+                        method.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                        method.parameterTypes[1] == Boolean::class.javaPrimitiveType
+                }?.apply { isAccessible = true }
+            if (getProfileIds != null) {
+                userIds.toList().forEach { parentId ->
+                    runCatching { addIds(getProfileIds.invoke(userManager, parentId, false)) }
+                        .onFailure { log(Log.WARN, "UserManager.getProfileIds failed for user=$parentId: $it") }
+                }
+            }
+            val getUsers = generateSequence(userManager.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { it.name == "getUsers" && it.parameterTypes.isEmpty() }
+                ?.apply { isAccessible = true }
+            if (getUsers != null) addIds(getUsers.invoke(userManager))
+        }.onFailure { log(Log.WARN, "UserManager fallback enumeration unavailable: $it") }
+
+        return userIds.sorted().also { ids ->
+            log(Log.INFO, "Resolved Android users and profiles: $ids")
+        }
+    }
+
+    private fun isSystemOrCritical(context: Context, uid: Int, packageName: String): Boolean {        if (uid < 0 || uid % 100_000 < 10_000 || packageName in systemApps) return true
         return runCatching {
             val pm = context.packageManager
             val appInfoMethod = pm.javaClass.methods.firstOrNull {
@@ -1912,21 +1968,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
     }.getOrNull()
 
-    private fun androidUserIds(context: Context): List<Int> = runCatching {
-        val userManager = context.getSystemService(android.os.UserManager::class.java)
-            ?: error("UserManager unavailable")
-        val usersMethod = generateSequence(userManager.javaClass as Class<*>?) { it.superclass }
-            .flatMap { it.declaredMethods.asSequence() }
-            .firstOrNull { it.name == "getUsers" && it.parameterTypes.size <= 1 }
-            ?.apply { isAccessible = true }
-            ?: error("UserManager.getUsers unavailable")
-        val users = when (usersMethod.parameterTypes.size) {
-            0 -> usersMethod.invoke(userManager)
-            1 -> usersMethod.invoke(userManager, false)
-            else -> null
-        } as? List<*> ?: emptyList<Any>()
-        (users.mapNotNull { it?.let { info -> readIntField(info, "id") } } + 0).distinct().sorted()
-    }.getOrDefault(listOf(0))
+    private fun androidUserIds(context: Context): List<Int> = resolveAllUserIds(context)
 
     private fun recentTaskKeys(context: Context, userIds: List<Int>): Set<String>? = runCatching {
         val service = Class.forName("android.app.ActivityManager")
