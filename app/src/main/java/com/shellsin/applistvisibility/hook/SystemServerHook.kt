@@ -1002,13 +1002,31 @@ internal class SystemServerHook(private val module: XposedModule) {
         val list = if (result is List<*>) {
             result
         } else {
-            val getter = generateSequence(result.javaClass as Class<*>?) { it.superclass }
+            val methods = generateSequence(result.javaClass as Class<*>?) { it.superclass }
                 .flatMap { it.declaredMethods.asSequence() }
-                .firstOrNull { it.name == "getList" && it.parameterTypes.isEmpty() }
-                ?: return result
+                .toList()
+            val getter = methods.firstOrNull {
+                it.name == "getList" && it.parameterTypes.isEmpty() &&
+                    List::class.java.isAssignableFrom(it.returnType)
+            }
+            val extractor = methods.firstOrNull {
+                it.name == "extractFrom" && Modifier.isStatic(it.modifiers) &&
+                    it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0].isAssignableFrom(result.javaClass) &&
+                    List::class.java.isAssignableFrom(it.returnType)
+            }
             runCatching {
-                getter.isAccessible = true
-                getter.invoke(result) as? List<*>
+                when {
+                    getter != null -> {
+                        getter.isAccessible = true
+                        getter.invoke(result) as? List<*>
+                    }
+                    extractor != null -> {
+                        extractor.isAccessible = true
+                        extractor.invoke(null, result) as? List<*>
+                    }
+                    else -> null
+                }
             }.getOrNull() ?: return result
         }
         if (list.isEmpty()) return result
@@ -1030,12 +1048,25 @@ internal class SystemServerHook(private val module: XposedModule) {
         if (filtered.size == list.size) return result
         if (result is List<*>) return filtered
         return runCatching {
-            val constructor = result.javaClass.declaredConstructors.firstOrNull { ctor ->
-                ctor.parameterTypes.size == 1 &&
-                    java.util.List::class.java.isAssignableFrom(ctor.parameterTypes[0])
-            } ?: return@runCatching result
-            constructor.isAccessible = true
-            constructor.newInstance(filtered)
+            val methods = generateSequence(result.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .toList()
+            val factory = methods.firstOrNull { method ->
+                method.name == "create" && Modifier.isStatic(method.modifiers) &&
+                    method.parameterTypes.size == 1 &&
+                    java.util.List::class.java.isAssignableFrom(method.parameterTypes[0])
+            }
+            if (factory != null) {
+                factory.isAccessible = true
+                factory.invoke(null, filtered)
+            } else {
+                val constructor = result.javaClass.declaredConstructors.firstOrNull { ctor ->
+                    ctor.parameterTypes.size == 1 &&
+                        java.util.List::class.java.isAssignableFrom(ctor.parameterTypes[0])
+                } ?: return@runCatching result
+                constructor.isAccessible = true
+                constructor.newInstance(filtered)
+            }
         }.getOrDefault(result)
     }
 
@@ -1209,7 +1240,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         log(Log.INFO, "UsageStats visibility hooks installed")
     }
 
-    private fun usageQueryUserId(args: Array<Any?>, fallback: Int): Int {
+    private fun usageQueryUserId(args: List<Any?>, fallback: Int): Int {
         val query = args.firstOrNull { it != null && it.javaClass.name.endsWith("UsageEventsQuery") }
             ?: return args.filterIsInstance<Int>().lastOrNull() ?: fallback
         val method = generateSequence(query.javaClass as Class<*>?) { it.superclass }
@@ -1407,7 +1438,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                     if (method.returnType.isArray) {
                         hookPackageArrayQuery(method, "$label.${method.name}(${method.parameterTypes.joinToString { it.simpleName }})", context)
                     } else if (List::class.java.isAssignableFrom(method.returnType) ||
-                        method.returnType.name.contains("ParceledListSlice")
+                        method.returnType.name.contains("ParceledListSlice") ||
+                        method.returnType.simpleName.endsWith("SafeList")
                     ) {
                         val intIndices = method.parameterTypes.indices.filter {
                             method.parameterTypes[it] == Int::class.javaPrimitiveType
