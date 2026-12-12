@@ -132,7 +132,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
     var identityValues by remember(privacyProfile) { mutableStateOf(privacyProfile?.values ?: emptyMap()) }
     var wakeLockPackage by remember { mutableStateOf("") }
     var wakeLockTag by remember { mutableStateOf("") }
-    var wakeLockFlags by remember { mutableStateOf("1") }
+    var wakeLockFlags by remember { mutableStateOf("1") }\n    var appOpsPackage by remember { mutableStateOf("") }\n    var appOpCode by remember { mutableStateOf("0") }\n    var appOpMode by remember { mutableStateOf("1") }
 
     val selectedPackages = when (entry) {
         FeatureEntry.BACKGROUND_START -> config.backgroundStartBlocked + config.backgroundStartAllowed
@@ -267,7 +267,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                             Text(app.label)
                             Text(app.packageName, style = MaterialTheme.typography.bodySmall)
                         }
-                        if (entry == FeatureEntry.WAKE_LOCK && app.packageName in selectedPackages) {
+                        if (entry == FeatureEntry.PERMISSIONS && app.packageName in selectedPackages) {\n                            TextButton(onClick = { appOpsPackage = app.packageName }) { Text("设置操作") }\n                        }\n                        if (entry == FeatureEntry.WAKE_LOCK && app.packageName in selectedPackages) {
                             TextButton(onClick = { wakeLockPackage = app.packageName }) { Text("配置锁") }
                         }
                         if (entry == FeatureEntry.SENSORS && app.packageName in selectedPackages) {
