@@ -1280,6 +1280,7 @@ private fun FeatureGlobalSettingsScreen(
     var ruleCaller by remember(entry) { mutableStateOf("") }
     var ruleTarget by remember(entry) { mutableStateOf("") }
     var ruleAction by remember(entry) { mutableStateOf("DENY") }
+    var message by remember(entry) { mutableStateOf("") }
     fun save(next: ThanoxFeatureConfig) = onSave(next)
     Scaffold(
         topBar = {
@@ -1421,6 +1422,7 @@ private fun FeatureGlobalSettingsScreen(
                 }
                 else -> Unit
             }
+            if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
