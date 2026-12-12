@@ -39,7 +39,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
-private data class InstalledApp(val packageName: String, val label: String, val isSystem: Boolean)
+private data class InstalledApp(val packageName: String, val label: String, val isSystem: Boolean, val uid: Int) {
+    val userId: Int get() = uid / 100_000
+    val key: String get() = "$userId:$packageName"
+}
 private enum class Page(val title: String) {
     APPS("应用规则"), TEMPLATES("模板"), LOGS("日志"), SETTINGS("设置")
 }
@@ -80,16 +83,22 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
 
     LaunchedEffect(Unit) {
         runCatching {
-            @Suppress("DEPRECATION")
-            val installed = context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+            val snapshot = ConfigStore.installedApps(context)
+            val installed = if (snapshot.isNotEmpty()) {
+                snapshot.map { InstalledApp(it.packageName, it.label, it.system, it.uid) }
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA).map {
+                    InstalledApp(
+                        it.packageName,
+                        runCatching { it.loadLabel(context.packageManager).toString() }.getOrDefault(it.packageName),
+                        (it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0,
+                        it.uid
+                    )
+                }
+            }
             apps.clear()
-            apps.addAll(installed.map {
-                InstalledApp(
-                    it.packageName,
-                    runCatching { it.loadLabel(context.packageManager).toString() }.getOrDefault(it.packageName),
-                    (it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
-                )
-            }.distinctBy { it.packageName }.sortedBy { it.label.lowercase() })
+            apps.addAll(installed.distinctBy { it.key }.sortedWith(compareBy({ it.userId }, { it.label.lowercase() })))
         }.onFailure { message = "读取应用列表失败：${it.message}" }
     }
 
@@ -139,8 +148,8 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                                 AppListFilter.SYSTEM -> it.isSystem
                                 AppListFilter.ALL -> true
                             }) && (it.label.contains(search, true) || it.packageName.contains(search, true))
-                        }, key = { it.packageName }) { app ->
-                            val rule = config.scope[app.packageName]
+                        }, key = { it.key }) { app ->
+                            val rule = config.scope[app.key] ?: config.scope[app.packageName]
                             Card(
                                 modifier = Modifier.fillMaxWidth().clickable { selected = app }
                             ) {
@@ -151,6 +160,7 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(app.label, style = MaterialTheme.typography.titleMedium)
                                         Text(app.packageName, style = MaterialTheme.typography.bodySmall)
+                                        Text("用户空间：${app.userId}", style = MaterialTheme.typography.labelSmall)
                                     }
                                     Text(when {
                                         rule == null -> "未配置"
@@ -263,9 +273,9 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                                             Text(app.packageName, style = MaterialTheme.typography.bodySmall)
                                         }
                                         Checkbox(
-                                            checked = app.packageName in template.appList,
+                                            checked = app.key in template.appList,
                                             onCheckedChange = { checked ->
-                                                val packages = if (checked) template.appList + app.packageName else template.appList - app.packageName
+                                                val packages = if (checked) template.appList + app.key else template.appList - app.key
                                                 save(config.copy(templates = config.templates + (editingName to template.copy(appList = packages))))
                                             }
                                         )
@@ -344,8 +354,8 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     }
 
     selected?.let { app ->
-        val old = config.scope[app.packageName] ?: AppRule()
-        var whitelist by remember(app.packageName) { mutableStateOf(old.useWhitelist) }
+        val old = config.scope[app.key] ?: config.scope[app.packageName] ?: AppRule()
+        var whitelist by remember(app.key) { mutableStateOf(old.useWhitelist) }
         var excludeSystem by remember(app.packageName) { mutableStateOf(old.excludeSystemApps) }
         var extra by remember(app.packageName) { mutableStateOf(old.extraAppList.joinToString("\n")) }
         var templates by remember(app.packageName) { mutableStateOf(old.applyTemplates) }
@@ -356,6 +366,7 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(app.packageName, style = MaterialTheme.typography.bodySmall)
+                    Text("用户空间：${app.userId}", style = MaterialTheme.typography.labelSmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("白名单模式", modifier = Modifier.weight(1f))
                         Switch(checked = whitelist, onCheckedChange = { whitelist = it })
@@ -385,15 +396,16 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                         useWhitelist = whitelist,
                         excludeSystemApps = excludeSystem,
                         applyTemplates = templates,
-                        extraAppList = extra.lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                        extraAppList = extra.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                            .map { if (':' in it) it else "${app.userId}:$it" }.toSet()
                     )
-                    save(config.copy(scope = config.scope + (app.packageName to rule)))
+                    save(config.copy(scope = config.scope + (app.key to rule)))
                     selected = null
                 }) { Text("保存") }
             },
             dismissButton = {
                 TextButton(onClick = {
-                    save(config.copy(scope = config.scope - app.packageName))
+                    save(config.copy(scope = config.scope - app.key))
                     selected = null
                 }) { Text("移除规则") }
             }
