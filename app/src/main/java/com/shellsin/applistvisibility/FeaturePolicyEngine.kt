@@ -9,8 +9,17 @@ object FeaturePolicyEngine {
         val target: PackageUser,
         val callerUid: Int,
         val callerPackage: String?,
+        val callerPackages: Set<String> = setOfNotNull(callerPackage),
+        val targetUid: Int? = null,
         val isExplicitUserLaunch: Boolean = false,
-        val isSystemCaller: Boolean = false
+        val isSystemCaller: Boolean = false,
+        val targetIsForeground: Boolean = false,
+        val targetProcessRunning: Boolean = false,
+        val targetHasAccessibilityService: Boolean = false,
+        val isDefaultIme: Boolean = false,
+        val isDefaultSmsApp: Boolean = false,
+        val targetComponentEnabled: Boolean = true,
+        val targetInSmartStandby: Boolean = false
     )
 
     data class CleanupContext(
@@ -29,9 +38,32 @@ object FeaturePolicyEngine {
     fun shouldBlockBackgroundStart(config: ThanoxFeatureConfig, request: StartRequest): Boolean {
         if (!config.backgroundStartEnabled || request.isSystemCaller || request.callerUid < 10_000) return false
         if (request.isExplicitUserLaunch) return false
+        if (request.targetUid != null && request.targetUid == request.callerUid) return false
+        if (request.callerPackages.any { it in config.backgroundStartAllowed }) return false
+        if (request.targetIsForeground || request.targetProcessRunning ||
+            request.targetHasAccessibilityService || request.isDefaultIme || request.isDefaultSmsApp
+        ) return false
+
         val key = request.target.key
         if (key in config.backgroundStartAllowed || request.target.packageName in config.backgroundStartAllowed) return false
-        return key in config.backgroundStartBlocked || request.target.packageName in config.backgroundStartBlocked
+        if (!request.targetComponentEnabled || request.targetInSmartStandby) return true
+        if (key in config.backgroundStartBlocked || request.target.packageName in config.backgroundStartBlocked) return true
+
+        val caller = request.callerPackage ?: request.callerPackages.firstOrNull().orEmpty()
+        val rule = config.backgroundStartRules.firstNotNullOfOrNull { raw ->
+            val parts = raw.trim().split(Regex("\\s+"))
+            if (parts.size != 3) return@firstNotNullOfOrNull null
+            val action = parts[0].uppercase()
+            if (action != "ALLOW" && action != "DENY") return@firstNotNullOfOrNull null
+            val fromMatches = parts[1] == "*" || parts[1] == caller ||
+                (parts[1] == "THIS" && caller == request.target.packageName) ||
+                (parts[1] == "SHELL" && request.callerUid == 2000) ||
+                (parts[1] == "ROOT" && request.callerUid == 0)
+            val toMatches = parts[2] == "*" || parts[2] == request.target.packageName ||
+                (parts[2] == "THIS" && caller == request.target.packageName)
+            if (fromMatches && toMatches) action else null
+        }
+        return rule == "DENY"
     }
 
     fun shouldRunScreenOffCleanup(config: ThanoxFeatureConfig, app: CleanupContext): Boolean {
