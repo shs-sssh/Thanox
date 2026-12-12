@@ -197,6 +197,13 @@ object PrebuiltFeatures {
                 )
             ),
             FeatureItem(
+                id = PrebuiltFeatureIds.ID_APP_LIST_VISIBILITY,
+                packedIconRes = R.drawable.ic_nav_app_manager,
+                iconRes = github.tornaco.android.thanos.icon.remix.R.drawable.ic_remix_apps_2_fill,
+                titleRes = github.tornaco.android.thanos.res.R.string.feature_title_app_list_visibility,
+                themeColor = R.color.nav_icon_apps_manager
+            ),
+            FeatureItem(
                 id = PrebuiltFeatureIds.ID_OPS_BY_OPS,
                 packedIconRes = R.drawable.ic_nav_ops,
                 iconRes = github.tornaco.android.thanos.icon.remix.R.drawable.ic_remix_shield_star_fill,
