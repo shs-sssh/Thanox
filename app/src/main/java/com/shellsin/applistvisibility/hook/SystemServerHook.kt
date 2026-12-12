@@ -51,6 +51,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val wakeLockTokens = java.util.IdentityHashMap<IBinder, String>()
     private val wakeLockHistorySeeded = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var activeServicesInstance: Any? = null
+    @Volatile private var activeServicesCaptureHookInstalled = false
     @Volatile private var wakeLockSnapshotPending = false
     private val lastLoggedCaller = AtomicReference<String?>(null)
     @Volatile private var systemServerClassLoader: ClassLoader? = null
@@ -84,6 +85,8 @@ internal class SystemServerHook(private val module: XposedModule) {
             log(Log.WARN, "Initial install deferred: $error")
             registerDeferredInstall(loader)
             installTaskRemovalHook(loader, null)
+            runCatching { installActiveServicesCapture(loader) }
+                .onFailure { log(Log.ERROR, "Early ActiveServices capture hook unavailable: $it") }
         }
     }
 
@@ -1035,6 +1038,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.getOrNull()
 
     private fun installActiveServicesCapture(loader: ClassLoader) {
+        if (activeServicesCaptureHookInstalled) return
         val type = loader.loadClass("com.android.server.am.ActiveServices")
         val constructors = type.declaredConstructors
         if (constructors.isEmpty()) error("ActiveServices constructors unavailable")
@@ -1049,6 +1053,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                     result
                 }
         }
+        activeServicesCaptureHookInstalled = true
     }
 
     private fun unbindClientServiceConnections(packageName: String, userId: Int): Int {
