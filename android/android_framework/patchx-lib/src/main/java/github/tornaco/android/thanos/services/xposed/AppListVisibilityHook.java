@@ -427,9 +427,9 @@ final class AppListVisibilityHook {
                             for (String packageName : callingApps) {
                                 if (config.scope.containsKey(packageName)) {
                                     if (appDataIsolationEnabled) param.setResult(Boolean.TRUE);
-                                    XposedRuntime.current().log(
-                                            TAG + " force mount data: " + appInfo.uid + " " + packageName
-                                    );
+                                    String message = "force mount data: " + appInfo.uid + " " + packageName;
+                                    appendLog("INFO", message);
+                                    XposedRuntime.current().log(TAG + " " + message);
                                     return;
                                 }
                             }
@@ -497,20 +497,24 @@ final class AppListVisibilityHook {
         RuleConfig config = CONFIG.get();
         String previous = LAST_LOGGED_CALLER.getAndSet(caller);
         if (config.detailLog || !caller.equals(previous)) {
-            try {
-                String level = config.detailLog ? "DEBUG" : "INFO";
-                String line = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT)
-                        .format(new Date()) + " [" + level + "] caller=" + caller + " target=" + target + "\n";
-                String old = prefs.getString(LOG_KEY, "");
-                String joined = (old == null ? "" : old) + line;
-                int maxChars = Math.max(64, Math.min(4096, config.maxLogSize)) * 1024;
-                if (joined.length() > maxChars) {
-                    joined = joined.substring(joined.length() - maxChars);
-                }
-                prefs.putString(LOG_KEY, joined);
-            } catch (Throwable ignored) {
-                // Log storage is best effort and cannot change filtering behavior.
+            appendLog(config.detailLog ? "DEBUG" : "INFO", "caller=" + caller + " target=" + target);
+        }
+    }
+
+    private static void appendLog(String level, String message) {
+        try {
+            RuleConfig config = CONFIG.get();
+            String line = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT)
+                    .format(new Date()) + " [" + level + "] " + message + "\n";
+            String old = prefs.getString(LOG_KEY, "");
+            String joined = (old == null ? "" : old) + line;
+            int maxChars = Math.max(64, Math.min(4096, config.maxLogSize)) * 1024;
+            if (joined.length() > maxChars) {
+                joined = joined.substring(joined.length() - maxChars);
             }
+            prefs.putString(LOG_KEY, joined);
+        } catch (Throwable ignored) {
+            // Log storage is best effort and cannot change filtering behavior.
         }
     }
 
