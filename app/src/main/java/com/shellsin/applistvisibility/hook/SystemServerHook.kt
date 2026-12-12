@@ -21,7 +21,6 @@ import android.os.Binder
 import android.os.IBinder
 import android.os.Handler
 import android.os.HandlerThread
-import android.os.Looper
 import android.util.Log
 import com.shellsin.applistvisibility.ConfigStore
 import com.shellsin.applistvisibility.FeaturePolicyEngine
@@ -67,7 +66,10 @@ internal class SystemServerHook(private val module: XposedModule) {
     @Volatile private var taskConstructorHooksInstalled = false
     @Volatile private var taskLifecycleHookInstalled = false
     @Volatile private var configLoaded = false
-    private val cleanupHandler = Handler(Looper.getMainLooper())
+    // Use owned loopers: system-server callbacks may run before the main looper
+    // is available, and these observers do not require main-thread dispatch.
+    private val cleanupThread = HandlerThread("ThanoxCleanupWorker").apply { start() }
+    private val cleanupHandler = Handler(cleanupThread.looper)
     private val featureWorkerThread = HandlerThread("ThanoxFeatureWorker").apply { start() }
     private val featureWorkerHandler = Handler(featureWorkerThread.looper)
     @Volatile private var cleanupRunnable: Runnable? = null
@@ -2223,7 +2225,7 @@ internal class SystemServerHook(private val module: XposedModule) {
 
     private fun registerFeatureConfigObserver(context: Context) {
         runCatching {
-            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            val observer = object : ContentObserver(cleanupHandler) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
                     reloadFeatureConfig(context)
                 }
@@ -2261,7 +2263,7 @@ internal class SystemServerHook(private val module: XposedModule) {
 
     private fun registerConfigObserver(context: Context) {
         runCatching {
-            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            val observer = object : ContentObserver(cleanupHandler) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
                     reloadConfig(context)
                 }
