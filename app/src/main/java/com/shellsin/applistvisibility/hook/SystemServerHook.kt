@@ -574,24 +574,22 @@ internal class SystemServerHook(private val module: XposedModule) {
             val visible = readBooleanField(record, "mVisibleRequested")
                 ?: readBooleanField(record, "visibleIgnoringKeyguard")
                 ?: false
-            if (cfg.standbyBypassVisibleWindows && visible) return
-            val notificationPackages = if (cfg.standbyBypassNotifications) {
-                runCatching {
-                    val manager = context.getSystemService(NotificationManager::class.java)
-                        ?: error("NotificationManager unavailable")
-                    manager.activeNotifications.mapTo(hashSetOf()) { it.packageName }
-                }.getOrNull() ?: return
+            val notificationKeys = if (cfg.standbyBypassNotifications) {
+                activeNotificationKeys(context) ?: return
             } else emptySet()
-            if (packageName in notificationPackages) return
-
             val activityManager = context.getSystemService(ActivityManager::class.java)
                 ?: error("ActivityManager unavailable")
             val uid = packageUidForUser(context, packageName, userId) ?: return
-            if (isSystemOrCritical(context, uid, packageName)) return
             val process = activityManager.runningAppProcesses.orEmpty().firstOrNull { it.uid == uid }
-            if (cfg.standbyBypassVisibleWindows &&
-                process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE } == true
-            ) return
+            val state = FeaturePolicyEngine.CleanupContext(
+                packageRef = PackageUser(packageName, userId),
+                isForeground = visible || process?.importance?.let {
+                    it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+                } == true,
+                hasNotification = "$userId:$packageName" in notificationKeys,
+                isSystemOrCritical = isSystemOrCritical(context, uid, packageName)
+            )
+            if (!FeaturePolicyEngine.shouldEnterSmartStandby(cfg, state, true)) return
 
             if (cfg.standbyStopServices || cfg.standbyBlockServiceRestart) {
                 standbyBlockedPackages.add("$userId:$packageName")
