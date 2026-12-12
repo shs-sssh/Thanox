@@ -1998,6 +1998,26 @@ internal class SystemServerHook(private val module: XposedModule) {
                 ?.apply { isAccessible = true }
                 ?: error("UserManagerInternal.getUserIds unavailable")
             addIds(getUserIds.invoke(userManagerInternal))
+            val getUsersMethods = generateSequence(userManagerInternal!!.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .filter { method ->
+                    method.name == "getUsers" &&
+                        method.parameterTypes.all { it == Boolean::class.javaPrimitiveType } &&
+                        method.parameterTypes.size in setOf(1, 3)
+                }.distinctBy { it.toGenericString() }.toList()
+            getUsersMethods.forEach { method ->
+                runCatching {
+                    method.isAccessible = true
+                    val args = when (method.parameterTypes.size) {
+                        1 -> arrayOf(false)
+                        3 -> arrayOf(false, false, false)
+                        else -> emptyArray<Boolean>()
+                    }
+                    addIds(method.invoke(userManagerInternal, *args))
+                }.onFailure { error ->
+                    log(Log.WARN, "UserManagerInternal getUsers failed: " + error)
+                }
+            }
         }.onFailure { log(Log.WARN, "UserManagerInternal user enumeration unavailable: $it") }
 
         if (userManagerInternal != null) {
@@ -2028,17 +2048,45 @@ internal class SystemServerHook(private val module: XposedModule) {
                         method.parameterTypes[0] == Int::class.javaPrimitiveType &&
                         method.parameterTypes[1] == Boolean::class.javaPrimitiveType
                 }?.apply { isAccessible = true }
+            val getUsersMethods = generateSequence(userManager.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .filter { method ->
+                    method.name == "getUsers" &&
+                        (method.parameterTypes.isEmpty() ||
+                            method.parameterTypes.all { it == Boolean::class.javaPrimitiveType } &&
+                            method.parameterTypes.size in setOf(1, 3))
+                }.distinctBy { it.toGenericString() }.toList()
+            getUsersMethods.forEach { method ->
+                runCatching {
+                    method.isAccessible = true
+                    val args = when (method.parameterTypes.size) {
+                        1 -> arrayOf(false)
+                        3 -> arrayOf(false, false, false)
+                        else -> emptyArray<Boolean>()
+                    }
+                    addIds(method.invoke(userManager, *args))
+                }.onFailure { error ->
+                    log(Log.WARN, "UserManager getUsers failed: " + error)
+                }
+            }
             if (getProfileIds != null) {
                 userIds.toList().forEach { parentId ->
                     runCatching { addIds(getProfileIds.invoke(userManager, parentId, false)) }
                         .onFailure { log(Log.WARN, "UserManager.getProfileIds failed for user=$parentId: $it") }
                 }
             }
-            val getUsers = generateSequence(userManager.javaClass as Class<*>?) { it.superclass }
+            val getProfiles = generateSequence(userManager.javaClass as Class<*>?) { it.superclass }
                 .flatMap { it.declaredMethods.asSequence() }
-                .firstOrNull { it.name == "getUsers" && it.parameterTypes.isEmpty() }
-                ?.apply { isAccessible = true }
-            if (getUsers != null) addIds(getUsers.invoke(userManager))
+                .firstOrNull { method ->
+                    method.name == "getProfiles" && method.parameterTypes.size == 1 &&
+                        method.parameterTypes[0] == Int::class.javaPrimitiveType
+                }?.apply { isAccessible = true }
+            if (getProfiles != null) {
+                userIds.toList().forEach { parentId ->
+                    runCatching { addIds(getProfiles.invoke(userManager, parentId)) }
+                        .onFailure { log(Log.WARN, "UserManager.getProfiles failed for user=$parentId: $it") }
+                }
+            }
         }.onFailure { log(Log.WARN, "UserManager fallback enumeration unavailable: $it") }
 
         return userIds.sorted().also { ids ->
