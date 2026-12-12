@@ -350,13 +350,14 @@ internal class SystemServerHook(private val module: XposedModule) {
                                 }
                                 val userId = receiverUid?.let { android.os.UserHandle.getUserId(it) }
                                     ?: android.os.UserHandle.getUserId(callerUid)
+                                val callerPackages = context.packageManager.getPackagesForUid(callerUid)?.toSet().orEmpty()
                                 val blocked = targetPackages.any { target ->
-                                    FeaturePolicyEngine.shouldBlockBackgroundStart(
+                                    target !in callerPackages && FeaturePolicyEngine.shouldBlockBackgroundStart(
                                         cfg,
                                         FeaturePolicyEngine.StartRequest(
                                             target = PackageUser(target, userId),
                                             callerUid = callerUid,
-                                            callerPackage = context.packageManager.getPackagesForUid(callerUid)?.firstOrNull(),
+                                            callerPackage = callerPackages.firstOrNull(),
                                             isExplicitUserLaunch = false,
                                             isSystemCaller = false
                                         )
