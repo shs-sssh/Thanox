@@ -2,7 +2,7 @@
 
 Independent LibXposed module for a selected set of Thanox system-management features.
 
-## Feature scope — exactly 11 home entries
+## Feature scope — exactly 10 home entries
 
 1. 后台启动 — Background startup blocking
 2. 后台运行 — Screen-off background cleanup and keep-alive rules
@@ -11,10 +11,9 @@ Independent LibXposed module for a selected set of Thanox system-management feat
 5. 乖巧模式 — Smart standby for apps moved to the background
 6. 唤醒拦截 — Wake-lock interception
 7. 净化快捷方式 — Dynamic shortcut cleanup
-8. 关闭传感器 — Per-app sensor blocking (default, first six seconds, or always)
-9. 隐匿 — Identity masking (Android ID, device identifiers, SIM and network identity)
-10. 隐藏应用列表 — Per-caller app visibility rules
-11. 查看全部应用 — Installed-app list, launch and App Info
+8. 隐匿 — Identity masking (Android ID, device identifiers, SIM and network identity)
+9. 隐藏应用列表 — Per-caller app visibility rules
+10. 查看全部应用 — Installed-app list, launch and App Info
 
 ## Architecture
 
@@ -40,7 +39,7 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 - The manager displays the LSPosed service connection and a system_server hook heartbeat. A status older than two minutes is displayed as stale rather than being treated as healthy.
 - App selectors default to third-party apps and provide separate system-app and all-app tabs.
-- Background-start policy is allow-by-default: only packages explicitly placed on the block list are blocked.
+- Background-start policy is allow-by-default. Per-package allow/block settings and ordered caller-to-target rules are applied to activity, broadcast, and service resolution paths.
 - Each feature has a per-app settings page. AppOps entries are derived from manifest-declared permissions and mapped to canonical switch operations.
 - Force App Data Isolation (compatibility change 143937733) is disabled by default. Legacy version-1 configurations are migrated with this override disabled; explicitly enabling it requires confirmation in the UI.
 - Smart-standby service unbinding remains opt-in and is marked as potentially disruptive.
