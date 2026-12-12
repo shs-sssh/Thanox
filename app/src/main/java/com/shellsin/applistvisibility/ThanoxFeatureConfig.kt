@@ -25,6 +25,7 @@ data class ThanoxFeatureConfig(
     val backgroundStartRules: List<String> = emptyList(),
     val backgroundRunningEnabled: Boolean = false,
     val backgroundRunningKeep: Set<String> = emptySet(),
+    val backgroundRunningCleanup: Set<String> = emptySet(),
     val backgroundRunningDelayMs: Long = 30_000L,
     val manualCleanupRequestId: Long = 0L,
     val skipForeground: Boolean = true,
@@ -110,6 +111,7 @@ object ThanoxFeatureConfigCodec {
                 backgroundStartRules = o.optJSONArray("backgroundStartRules").stringList(),
                 backgroundRunningEnabled = o.optBoolean("backgroundRunningEnabled", defaults.backgroundRunningEnabled),
                 backgroundRunningKeep = o.optJSONArray("backgroundRunningKeep").strings(),
+                backgroundRunningCleanup = o.optJSONArray("backgroundRunningCleanup").strings(),
                 backgroundRunningDelayMs = o.optLong("backgroundRunningDelayMs", defaults.backgroundRunningDelayMs).coerceIn(0, 3_600_000),
                 manualCleanupRequestId = o.optLong("manualCleanupRequestId", defaults.manualCleanupRequestId),
                 skipForeground = o.optBoolean("skipForeground", defaults.skipForeground),
@@ -160,6 +162,7 @@ object ThanoxFeatureConfigCodec {
             .put("backgroundStartRules", c.backgroundStartRules.toJsonArray())
             .put("backgroundRunningEnabled", c.backgroundRunningEnabled)
             .put("backgroundRunningKeep", c.backgroundRunningKeep.toJson())
+            .put("backgroundRunningCleanup", c.backgroundRunningCleanup.toJson())
             .put("backgroundRunningDelayMs", c.backgroundRunningDelayMs)
             .put("manualCleanupRequestId", c.manualCleanupRequestId)
             .put("skipForeground", c.skipForeground)
