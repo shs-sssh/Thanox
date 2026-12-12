@@ -24,9 +24,11 @@ Independent LibXposed module for a selected set of Thanox system-management feat
 
 The project is a porting baseline. System hooks must be validated against each Android release and on-device before the corresponding feature is treated as production-ready.
 
+The hook compatibility layer reuses the public Thanox system-ready gate and LocalServices/SystemServiceManager lifecycle lookup patterns, adapted to LibXposed API 102. The public upstream currently builds against SDK 36; it does not provide an Android 17/API 37-specific patch set. Android 17 compatibility therefore still depends on the independent API 37 hooks and device-side validation in this branch.
+
 ## Build
 
-Requires JDK 21 and Android SDK 36.
+Requires JDK 21 and Android 17 SDK 37.2.
 
 ```sh
 ./gradlew :app:assembleDebug
