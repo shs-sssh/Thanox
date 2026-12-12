@@ -40,6 +40,7 @@ class FeaturePolicyEngineTest {
         val notKept = config.copy(backgroundRunningKeep = emptySet())
         assertTrue(FeaturePolicyEngine.shouldRunScreenOffCleanup(notKept, FeaturePolicyEngine.CleanupContext(app)))
         assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(notKept, FeaturePolicyEngine.CleanupContext(app, hasAudioFocus = true)))
+        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(notKept, FeaturePolicyEngine.CleanupContext(app, hasVpn = true)))
     }
 
     @Test fun taskRemovalRequiresPackageRuleAndHonorsVpnSkip() {
