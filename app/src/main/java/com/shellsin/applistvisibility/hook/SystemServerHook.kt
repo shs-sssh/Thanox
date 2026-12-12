@@ -186,8 +186,8 @@ internal class SystemServerHook(private val module: XposedModule) {
             context.registerReceiver(
                 receiver,
                 IntentFilter().apply {
-                    addAction(Intent.ACTION_USER_ADDED)
-                    addAction(Intent.ACTION_USER_REMOVED)
+                    addAction("android.intent.action.USER_ADDED")
+                    addAction("android.intent.action.USER_REMOVED")
                 },
                 null,
                 featureWorkerHandler,
