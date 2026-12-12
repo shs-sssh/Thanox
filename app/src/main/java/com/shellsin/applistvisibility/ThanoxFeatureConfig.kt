@@ -13,7 +13,13 @@ data class PackageUser(val packageName: String, val userId: Int = 0) {
 }
 
 data class WakeLockRule(val tag: String, val flags: Int, val blocked: Boolean = true)
-data class IdentityProfile(val id: String, val label: String, val values: Map<String, String>)
+data class IdentityProfile(
+    val id: String,
+    val label: String,
+    val values: Map<String, String>,
+    val createAt: Long = System.currentTimeMillis(),
+    val showN: Boolean = false
+)
 data class ShortcutRule(val packageName: String, val exactLabels: Set<String>, val labelRegexes: Set<String>)
 data class AppOpRule(val op: Int, val mode: Int)
 
@@ -97,7 +103,13 @@ object ThanoxFeatureConfigCodec {
             }
             val profiles = o.optJSONArray("identityProfiles").objects().mapNotNull { row ->
                 val id = row.optString("id")
-                if (id.isBlank()) null else IdentityProfile(id, row.optString("label", id), row.optJSONObject("values").stringMap())
+                if (id.isBlank()) null else IdentityProfile(
+                    id = id,
+                    label = row.optString("label", id),
+                    values = row.optJSONObject("values").stringMap(),
+                    createAt = row.optLong("createAt", 0L),
+                    showN = row.optBoolean("showN", false)
+                )
             }
             val shortcuts = o.optJSONArray("shortcutRules").objects().mapNotNull { row ->
                 val pkg = row.optString("packageName")
@@ -211,6 +223,8 @@ object ThanoxFeatureConfigCodec {
         o.put("identityProfiles", JSONArray().apply {
             c.identityProfiles.forEach { profile ->
                 put(JSONObject().put("id", profile.id).put("label", profile.label)
+                    .put("createAt", profile.createAt)
+                    .put("showN", profile.showN)
                     .put("values", JSONObject().apply { profile.values.forEach { (k, v) -> put(k, v) } }))
             }
         })
