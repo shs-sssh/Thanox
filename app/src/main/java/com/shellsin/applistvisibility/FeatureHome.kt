@@ -2094,11 +2094,19 @@ private fun PrivacySettingsScreen(
                         val appOriginal = compareApp?.let {
                             originalValues["${it.userId}:${it.packageName}:$key"]
                         }
-                        val original = appOriginal ?: originalValues[key]
+                        val userOriginal = if (key == "android_id") {
+                            compareApp?.let { originalValues["android_id_user_${it.userId}"] }
+                        } else null
+                        val original = appOriginal ?: userOriginal ?: originalValues[key]
+                        val originalSource = when {
+                            appOriginal != null -> "目标应用原始值"
+                            userOriginal != null -> "用户空间原始值"
+                            else -> "system_server 读取值"
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(label, style = MaterialTheme.typography.labelLarge)
                             Text(
-                                "${if (appOriginal != null) "目标应用原始值" else "system_server 读取值"}：${original ?: "暂未读取或系统未提供"}",
+                                "$originalSource：${original ?: "暂未读取或系统未提供"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
