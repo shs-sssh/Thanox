@@ -26,6 +26,7 @@ import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -35,6 +36,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val filterCount = AtomicInteger(0)
     private val lastLoggedCaller = AtomicReference<String?>(null)
     @Volatile private var installed = false
+    @Volatile private var taskCallbackInstalled = false
     @Volatile private var configLoaded = false
     private val cleanupHandler = Handler(Looper.getMainLooper())
     @Volatile private var cleanupRunnable: Runnable? = null
@@ -56,6 +58,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         systemApps = loadSystemApps(context)
         installPackageVisibilityHook(loader, context)
         installBackgroundStartHooks(loader, context)
+        installTaskRemovalHook(loader, context)
         installArchivedPackageHook(loader, context)
         installPlatformCompatHook(loader, context)
         registerConfigObserver(context)
@@ -368,6 +371,134 @@ internal class SystemServerHook(private val module: XposedModule) {
         home.isNotBlank() && context.packageManager.getPackageUid(home, 0) == uid
     }.getOrDefault(false)
 
+
+
+    private fun installTaskRemovalHook(loader: ClassLoader, context: Context) {
+        runCatching {
+            val atmClass = loader.loadClass("com.android.server.wm.ActivityTaskManagerService")
+            atmClass.declaredConstructors.forEach { constructor ->
+                constructor.isAccessible = true
+                module.hook(constructor)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        val instance = chain.thisObject
+                        if (instance != null && !taskCallbackInstalled) {
+                            runCatching { registerTaskCallback(instance, loader, context) }
+                                .onFailure { log(Log.WARN, "Recent-task callback registration deferred: $it") }
+                        }
+                        result
+                    }
+            }
+            log(Log.INFO, "ActivityTaskManager constructor hooks installed")
+        }.onFailure { log(Log.WARN, "Task-removal hook unavailable: $it") }
+    }
+
+    private fun registerTaskCallback(atm: Any, loader: ClassLoader, context: Context) {
+        val recentField = generateSequence(atm.javaClass as Class<*>?) { it.superclass }
+            .mapNotNull { type -> runCatching { type.getDeclaredField("mRecentTasks") }.getOrNull() }
+            .firstOrNull() ?: error("ActivityTaskManagerService.mRecentTasks not found")
+        recentField.isAccessible = true
+        val recentTasks = recentField.get(atm) ?: error("mRecentTasks is null")
+        val callbackType = loader.loadClass("com.android.server.wm.RecentTasks\$Callbacks")
+        val callback = Proxy.newProxyInstance(callbackType.classLoader, arrayOf(callbackType)) { proxy, method, args ->
+            when (method.name) {
+                "onRecentTaskRemoved" -> onRecentTaskRemoved(context, args?.firstOrNull())
+                "toString" -> "ThanoxRecentTaskCallback"
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.firstOrNull()
+            }
+            defaultValue(method.returnType)
+        }
+        val register = recentTasks.javaClass.methods.firstOrNull {
+            it.name == "registerCallback" && it.parameterTypes.size == 1 &&
+                it.parameterTypes[0].isAssignableFrom(callbackType)
+        } ?: recentTasks.javaClass.declaredMethods.firstOrNull {
+            it.name == "registerCallback" && it.parameterTypes.size == 1
+        } ?: error("RecentTasks.registerCallback not found")
+        register.isAccessible = true
+        register.invoke(recentTasks, callback)
+        taskCallbackInstalled = true
+        log(Log.INFO, "Recent-task removal callback registered")
+    }
+
+    private fun onRecentTaskRemoved(context: Context, task: Any?) {
+        if (task == null) return
+        runCatching {
+            val intent = runCatching {
+                task.javaClass.methods.firstOrNull { it.name == "getBaseIntent" && it.parameterTypes.isEmpty() }
+                    ?.invoke(task) as? Intent
+            }.getOrNull() ?: runCatching {
+                task.javaClass.getDeclaredField("intent").apply { isAccessible = true }.get(task) as? Intent
+            }.getOrNull() ?: return
+            val pkg = intent.component?.packageName ?: intent.getPackage() ?: return
+            val userId = runCatching {
+                (task.javaClass.methods.firstOrNull { it.name == "getUserId" && it.parameterTypes.isEmpty() }
+                    ?.invoke(task) as? Int)
+                    ?: (task.javaClass.getDeclaredField("mUserId").apply { isAccessible = true }.get(task) as? Int)
+            }.getOrDefault(0)
+            val cfg = currentFeatureConfig(context)
+            if (!cfg.taskCleanupEnabled ||
+                (pkg !in cfg.taskCleanupPackages && "$userId:$pkg" !in cfg.taskCleanupPackages)
+            ) return
+
+            val notifications = runCatching {
+                val manager = context.getSystemService(NotificationManager::class.java)
+                    ?: error("NotificationManager unavailable")
+                manager.activeNotifications.mapTo(hashSetOf()) { it.packageName }
+            }.getOrNull()
+            if (cfg.taskSkipNotifications && notifications == null) return
+            val audioUids = activePlaybackUids(context)
+            if (cfg.taskSkipAudioFocus && audioUids == null) return
+            val vpnActive = runCatching {
+                val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
+                    ?: error("ConnectivityManager unavailable")
+                manager.allNetworks.any { network ->
+                    manager.getNetworkCapabilities(network)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
+                }
+            }.getOrNull()
+            if (cfg.taskSkipVpn && vpnActive == null) return
+            val packageUid = context.packageManager.getPackageUidAsUser(pkg, userId)
+            val process = context.getSystemService(ActivityManager::class.java)?.runningAppProcesses
+                ?.firstOrNull { it.uid == packageUid }
+            val state = FeaturePolicyEngine.CleanupContext(
+                packageRef = PackageUser(pkg, userId),
+                hasAudioFocus = packageUid in audioUids.orEmpty(),
+                hasNotification = pkg in notifications.orEmpty(),
+                hasVpn = vpnActive == true,
+                isSystemOrCritical = packageUid < 10_000,
+                hasForegroundService = process?.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+            )
+            if (FeaturePolicyEngine.shouldRunTaskRemovalCleanup(cfg, state)) {
+                forceStopPackage(pkg, userId)
+                log(Log.INFO, "Task-removal cleanup requested for $pkg user=$userId")
+            }
+        }.onFailure { log(Log.WARN, "Task-removal cleanup failed safely: $it") }
+    }
+
+    private fun forceStopPackage(packageName: String, userId: Int) {
+        val service = Class.forName("android.app.ActivityManager")
+            .getDeclaredMethod("getService").apply { isAccessible = true }.invoke(null)
+            ?: error("ActivityManager service unavailable")
+        val method = service.javaClass.methods.firstOrNull {
+            it.name == "forceStopPackage" && it.parameterTypes.size == 3 &&
+                it.parameterTypes[0] == String::class.java &&
+                it.parameterTypes[1] == Int::class.javaPrimitiveType
+        } ?: error("IActivityManager.forceStopPackage unavailable")
+        method.invoke(service, packageName, userId, "Thanox task removal")
+    }
+
+    private fun defaultValue(type: Class<*>): Any? = when (type) {
+        java.lang.Boolean.TYPE -> false
+        java.lang.Byte.TYPE -> 0.toByte()
+        java.lang.Short.TYPE -> 0.toShort()
+        java.lang.Integer.TYPE -> 0
+        java.lang.Long.TYPE -> 0L
+        java.lang.Float.TYPE -> 0f
+        java.lang.Double.TYPE -> 0.0
+        java.lang.Character.TYPE -> 0.toChar()
+        else -> null
+    }
 
     private fun registerBackgroundCleanupReceiver(context: Context) {
         val receiver = object : BroadcastReceiver() {
