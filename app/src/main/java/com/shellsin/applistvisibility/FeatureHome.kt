@@ -1240,8 +1240,9 @@ private fun AppFeatureDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("拦截此应用全部唤醒锁", Modifier.weight(1f))
                         Switch(appWideBlocked, onCheckedChange = { blocked ->
-                            val nextRules = wakeRules.filterNot { it.tag == "*" && it.flags == -1 } +
-                                if (blocked) WakeLockRule("*", -1, true) else emptyList()
+                            val remainingRules = wakeRules.filterNot { it.tag == "*" && it.flags == -1 }
+                            val nextRules = if (blocked) remainingRules + WakeLockRule("*", -1, true)
+                                else remainingRules
                             update(config.copy(
                                 wakeLockRules = if (nextRules.isEmpty()) config.wakeLockRules - app.packageName
                                     else config.wakeLockRules + (app.packageName to nextRules)
