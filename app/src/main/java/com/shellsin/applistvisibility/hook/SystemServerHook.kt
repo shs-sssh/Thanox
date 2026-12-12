@@ -41,6 +41,8 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val config = AtomicReference(VisibilityConfig())
     private val featureConfig = AtomicReference(ThanoxFeatureConfig())
     private val filterCount = AtomicInteger(0)
+    private val backgroundServiceResolverHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val backgroundServiceRegistrationHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val standbyBlockedPackages = ConcurrentHashMap.newKeySet<String>()
     private val wakeLockStateLock = Any()
     private val wakeLockObservations = LinkedHashMap<String, WakeLockObservation>()
@@ -736,7 +738,39 @@ internal class SystemServerHook(private val module: XposedModule) {
         val localServices = loader.loadClass("com.android.server.LocalServices")
         val pmiClass = loader.loadClass("android.content.pm.PackageManagerInternal")
         val getService = localServices.getDeclaredMethod("getService", Class::class.java).apply { isAccessible = true }
-        val pmi = getService.invoke(null, pmiClass) ?: error("PackageManagerInternal local service unavailable")
+        val existing = getService.invoke(null, pmiClass)
+        if (existing != null) {
+            hookPackageManagerInternalResolvers(existing, context)
+            return
+        }
+        if (!backgroundServiceRegistrationHookInstalled.compareAndSet(false, true)) return
+        val addServiceMethods = localServices.declaredMethods.filter { method ->
+            method.name == "addService" && method.parameterTypes.size == 2 &&
+                method.parameterTypes[0] == Class::class.java
+        }
+        if (addServiceMethods.isEmpty()) error("LocalServices.addService(Class, Object) not found")
+        addServiceMethods.forEach { method ->
+            method.isAccessible = true
+            module.hook(method)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
+                    val args = chain.args
+                    val result = chain.proceed()
+                    if (args.getOrNull(0) == pmiClass) {
+                        val service = args.getOrNull(1)
+                        if (service != null) {
+                            runCatching { hookPackageManagerInternalResolvers(service, context) }
+                                .onFailure { log(Log.ERROR, "Unable to hook newly registered PackageManagerInternal: $it") }
+                        }
+                    }
+                    result
+                }
+        }
+        log(Log.INFO, "PackageManagerInternal registration hook installed; waiting for service registration")
+    }
+
+    private fun hookPackageManagerInternalResolvers(pmi: Any, context: Context) {
+        if (backgroundServiceResolverHookInstalled.get()) return
         val resolveMethods = generateSequence(pmi.javaClass as Class<*>?) { it.superclass }
             .flatMap { it.declaredMethods.asSequence() }
             .filter { method ->
@@ -764,7 +798,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         }
                         val userId = ints.getOrNull(ints.size - 2)?.let { chain.args[it] as? Int } ?: return@intercept result
                         val callerUid = ints.lastOrNull()?.let { chain.args[it] as? Int } ?: return@intercept result
-                        val packageName = serviceInfo.packageName ?: return@intercept result
+                        val packageName = serviceInfo.packageName
                         val cfg = currentFeatureConfig(context)
                         val blockedByStandby = cfg.smartStandbyEnabled && cfg.standbyBlockServiceRestart &&
                             "$userId:$packageName" in standbyBlockedPackages
@@ -805,6 +839,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                     }
                 }
         }
+        backgroundServiceResolverHookInstalled.set(true)
         log(Log.INFO, "PackageManagerInternal.resolveService hooks installed: ${resolveMethods.size}")
     }
     private fun installBackgroundProcessStartHook(loader: ClassLoader, context: Context) {
