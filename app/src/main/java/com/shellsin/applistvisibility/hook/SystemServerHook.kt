@@ -279,7 +279,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .invoke(null, key, "") as? String
             }.getOrNull()
 
-            put("device_id", property("ro.serialno"))
+            put("serial", property("ro.serialno"))
             put(
                 "android_id",
                 android.provider.Settings.Secure.getString(
@@ -301,7 +301,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                     telephony.javaClass.getMethod(name, *types).invoke(telephony, *args) as? String
                 }.getOrNull()
 
-                put("device_id", read("getDeviceId") ?: property("ro.serialno"))
+                put("device_id", read("getDeviceId"))
                 put("line1_number", read("getLine1Number"))
                 put("sim_serial", read("getSimSerialNumber"))
                 put("sim_country_iso", read("getSimCountryIso"))
