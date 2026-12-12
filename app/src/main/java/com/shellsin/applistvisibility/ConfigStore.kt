@@ -4,6 +4,10 @@ import android.content.Context
 import android.net.Uri
 import org.json.JSONArray
 
+data class InstalledAppsSnapshotStatus(
+    val userIds: List<Int> = emptyList(),
+    val failedUserIds: List<Int> = emptyList()
+)
 data class InstalledAppSnapshot(
     val packageName: String,
     val label: String,
@@ -60,6 +64,17 @@ object ConfigStore {
             }.distinctBy { it.key }.sortedWith(compareBy<InstalledAppSnapshot>({ it.userId }, { it.label.lowercase() }))
         }.getOrDefault(emptyList())
     }
+
+    fun installedAppsStatus(context: Context): InstalledAppsSnapshotStatus =
+        runCatching {
+            val result = context.contentResolver.call(
+                CONFIG_URI, "getInstalledAppsSnapshotStatus", null, null
+            ) ?: return@runCatching InstalledAppsSnapshotStatus()
+            InstalledAppsSnapshotStatus(
+                userIds = result.getIntegerArrayList("userIds").orEmpty().distinct().sorted(),
+                failedUserIds = result.getIntegerArrayList("failedUserIds").orEmpty().distinct().sorted()
+            )
+        }.getOrDefault(InstalledAppsSnapshotStatus())
 
     fun isHookActive(context: Context): Boolean {
         val values = prefs(context)
