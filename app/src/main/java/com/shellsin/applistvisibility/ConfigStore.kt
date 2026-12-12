@@ -2,6 +2,17 @@ package com.shellsin.applistvisibility
 
 import android.content.Context
 import android.net.Uri
+import org.json.JSONArray
+
+data class InstalledAppSnapshot(
+    val packageName: String,
+    val label: String,
+    val uid: Int,
+    val system: Boolean
+) {
+    val userId: Int get() = uid / 100_000
+    val key: String get() = "$userId:$packageName"
+}
 
 object ConfigStore {
     const val AUTHORITY = "com.shellsin.applistvisibility.provider"
@@ -20,6 +31,33 @@ object ConfigStore {
             .putString("config", VisibilityConfigCodec.encode(config))
             .commit()) { "Unable to persist visibility configuration" }
         context.contentResolver.notifyChange(CONFIG_URI, null)
+    }
+
+    fun installedApps(context: Context): List<InstalledAppSnapshot> {
+        val raw = runCatching {
+            context.contentResolver.call(CONFIG_URI, "getInstalledAppsSnapshot", null, null)
+                ?.getString("json")
+        }.getOrNull() ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val row = array.optJSONObject(index) ?: continue
+                    val packageName = row.optString("packageName")
+                    if (packageName.isBlank()) continue
+                    val uid = row.optInt("uid", -1)
+                    if (uid < 0) continue
+                    add(
+                        InstalledAppSnapshot(
+                            packageName = packageName,
+                            label = row.optString("label", packageName).ifBlank { packageName },
+                            uid = uid,
+                            system = row.optBoolean("system", false)
+                        )
+                    )
+                }
+            }.distinctBy { it.key }.sortedWith(compareBy<InstalledAppSnapshot>({ it.userId }, { it.label.lowercase() }))
+        }.getOrDefault(emptyList())
     }
 
     fun isHookActive(context: Context): Boolean {
