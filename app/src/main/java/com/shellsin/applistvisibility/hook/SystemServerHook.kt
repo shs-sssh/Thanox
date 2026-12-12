@@ -43,6 +43,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val filterCount = AtomicInteger(0)
     private val backgroundServiceResolverHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val backgroundServiceRegistrationHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val userManagerSnapshotRegistrationHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val standbyBlockedPackages = ConcurrentHashMap.newKeySet<String>()
     private val allowedProcessStarts = ConcurrentHashMap<String, Long>()
     private val wakeLockStateLock = Any()
@@ -166,6 +167,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     }
 
     private fun registerInstalledAppsSnapshotObserver(context: Context) {
+        installUserManagerSnapshotRegistrationHook(context)
         publishInstalledAppsSnapshot(context)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(receiveContext: Context, intent: Intent) {
@@ -207,8 +209,45 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.onFailure { log(Log.WARN, "Unable to observe package/user changes for app snapshot: $it") }
     }
 
-    private fun publishInstalledAppsSnapshot(context: Context) {
+    private fun installUserManagerSnapshotRegistrationHook(context: Context) {
         runCatching {
+            val loader = systemServerClassLoader ?: context.classLoader
+            val localServices = loader.loadClass("com.android.server.LocalServices")
+            val userManagerInternal = loader.loadClass("com.android.server.pm.UserManagerInternal")
+            val getService = localServices.getDeclaredMethod("getService", Class::class.java)
+                .apply { isAccessible = true }
+            if (getService.invoke(null, userManagerInternal) != null) return
+            if (!userManagerSnapshotRegistrationHookInstalled.compareAndSet(false, true)) return
+            val addServiceMethods = localServices.declaredMethods.filter { method ->
+                method.name == "addService" && method.parameterTypes.size == 2 &&
+                    method.parameterTypes[0] == Class::class.java
+            }
+            if (addServiceMethods.isEmpty()) error("LocalServices.addService(Class, Object) not found")
+            addServiceMethods.forEach { method ->
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val args = chain.args
+                        val result = chain.proceed()
+                        if (args.getOrNull(0) == userManagerInternal) {
+                            featureWorkerHandler.postDelayed({
+                                publishInstalledAppsSnapshot(context)
+                                publishIdentitySnapshot(context)
+                            }, 1_500L)
+                            log(Log.INFO, "UserManagerInternal registered; refreshing multi-user app and identity snapshots")
+                        }
+                        result
+                    }
+            }
+            log(Log.INFO, "Waiting for UserManagerInternal registration before final multi-user snapshot")
+        }.onFailure {
+            userManagerSnapshotRegistrationHookInstalled.set(false)
+            log(Log.WARN, "Unable to hook UserManagerInternal registration: $it")
+        }
+    }
+
+    private fun publishInstalledAppsSnapshot(context: Context) {        runCatching {
             val userIds = resolveAllUserIds(context)
 
             val pm = context.packageManager
