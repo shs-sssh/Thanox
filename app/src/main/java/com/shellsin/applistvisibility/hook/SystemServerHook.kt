@@ -1,6 +1,6 @@
 package com.shellsin.applistvisibility.hook
 
-import android.content.ContentObserver
+import android.database.ContentObserver
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.net.Uri
