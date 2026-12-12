@@ -111,7 +111,12 @@ class ConfigProvider : ContentProvider() {
                                     )
                                 )
                             }
-                            val notification = Notification.Builder(notificationContext, channelId)
+                            val notificationBuilder = if (android.os.Build.VERSION.SDK_INT >= 26) {
+                                Notification.Builder(notificationContext, channelId)
+                            } else {
+                                Notification.Builder(notificationContext)
+                            }
+                            val notification = notificationBuilder
                                 .setSmallIcon(android.R.drawable.stat_notify_more)
                                 .setContentTitle("隐匿访问已生效")
                                 .setContentText("$packageName 读取了 $field")
