@@ -1,6 +1,5 @@
 package com.shellsin.applistvisibility.hook
 
-import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.app.Activity
@@ -18,7 +17,6 @@ import com.shellsin.applistvisibility.FeaturePolicyEngine
 import com.shellsin.applistvisibility.ThanoxFeatureConfig
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedModule
-import java.lang.reflect.Method
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -29,7 +27,6 @@ internal class AppProcessHooks(
     private val packageName: String,
     private val config: ThanoxFeatureConfig
 ) {
-    private val processStart = SystemClock.elapsedRealtime()
     private val recordedIdentityValues = ConcurrentHashMap<String, String>()
     private val privacyRecordTimes = ConcurrentHashMap<String, Long>()
     private val activeActivities = AtomicInteger(0)
@@ -40,9 +37,6 @@ internal class AppProcessHooks(
     fun install(loader: ClassLoader) {
         val userId = Process.myUid() / 100_000
         val packageKey = "$userId:$packageName"
-        if (config.sensorOffEnabled &&
-            (packageKey in config.sensorModes || packageName in config.sensorModes)
-        ) installSensorHooks(loader)
         if (config.privacyEnabled &&
             (packageKey in config.identityProfileByPackage || packageName in config.identityProfileByPackage)
         ) installIdentityHooks(loader)
@@ -127,36 +121,6 @@ internal class AppProcessHooks(
             }.onFailure { serviceBindings.remove(connection) }
         }
         log(Log.INFO, "Smart standby unbound $count service connections for $packageName")
-    }
-
-    private fun installSensorHooks(loader: ClassLoader) {
-        runCatching {
-            val sensorManager = loader.loadClass("android.hardware.SensorManager")
-            val methods = sensorManager.declaredMethods.filter { method ->
-                method.name == "registerListener" && method.parameterTypes.size >= 3 &&
-                    method.parameterTypes[0].name == "android.hardware.SensorEventListener" &&
-                    method.parameterTypes[1].name == "android.hardware.Sensor"
-            }
-            methods.forEach(::hookSensorMethod)
-            sensorManager.declaredMethods.filter { method ->
-                method.name == "requestTriggerSensor" && method.parameterTypes.size == 2
-            }.forEach(::hookSensorMethod)
-            log(Log.INFO, "Sensor hooks installed for $packageName (${methods.size} register overloads)")
-        }.onFailure { log(Log.WARN, "Sensor hook install failed open: $it") }
-    }
-
-    private fun hookSensorMethod(method: Method) {
-        runCatching {
-            module.hook(method)
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .intercept { chain ->
-                    val elapsed = SystemClock.elapsedRealtime() - processStart
-                    if (FeaturePolicyEngine.shouldBlockSensor(
-                            config, packageName, Process.myUid() / 100_000, elapsed
-                        )
-                    ) false else chain.proceed()
-                }
-        }.onFailure { log(Log.WARN, "Unable to hook sensor method ${method.name}: $it") }
     }
 
     private fun resolveTelephonySlot(telephony: Any, args: Array<Any?>): Int {
