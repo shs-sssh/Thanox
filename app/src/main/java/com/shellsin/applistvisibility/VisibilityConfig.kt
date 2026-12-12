@@ -34,7 +34,7 @@ object VisibilityConfigCodec {
                 val item = templateJson.optJSONObject(name) ?: return@forEach
                 templates[name] = VisibilityTemplate(
                     item.optBoolean("isWhitelist", false),
-                    item.optJSONArray("appList").toStringSet()
+                    item.optJSONArray("appList").toStringSet().mapTo(linkedSetOf(), ::userScoped)
                 )
             }
 
@@ -42,11 +42,11 @@ object VisibilityConfigCodec {
             val scopeJson = root.optJSONObject("scope") ?: JSONObject()
             scopeJson.keys().forEach { packageName ->
                 val item = scopeJson.optJSONObject(packageName) ?: return@forEach
-                scope[packageName] = AppRule(
+                scope[userScoped(packageName)] = AppRule(
                     useWhitelist = item.optBoolean("useWhitelist", false),
                     excludeSystemApps = item.optBoolean("excludeSystemApps", true),
                     applyTemplates = item.optJSONArray("applyTemplates").toStringSet(),
-                    extraAppList = item.optJSONArray("extraAppList").toStringSet()
+                    extraAppList = item.optJSONArray("extraAppList").toStringSet().mapTo(linkedSetOf(), ::userScoped)
                 )
             }
 
@@ -93,22 +93,29 @@ object VisibilityConfigCodec {
         config: VisibilityConfig,
         caller: String,
         target: String,
-        systemApps: Set<String>
+        systemApps: Set<String>,
+        callerUserId: Int = 0,
+        targetUserId: Int = 0
     ): Boolean {
         if (caller.isBlank() || target.isBlank()) return false
         if (caller in PROTECTED_PACKAGES || target in PROTECTED_PACKAGES) return false
         if ((caller == "com.google.android.gms" || caller == "com.google.android.gsf") &&
             target == MODULE_PACKAGE
         ) return false
-        if (caller == target) return false
+        if (caller == target && callerUserId == targetUserId) return false
 
-        val rule = config.scope[caller] ?: return false
+        val callerKey = "$callerUserId:$caller"
+        val targetKey = "$targetUserId:$target"
+        val targetKeys = setOf(targetKey, target)
+        val rule = config.scope[callerKey] ?: config.scope[caller] ?: return false
         val templates = rule.applyTemplates.mapNotNull(config.templates::get)
         val whitelistTemplates = templates.filter { it.isWhitelist }
         val blacklistTemplates = templates.filterNot { it.isWhitelist }
         val whitelistActive = rule.useWhitelist || whitelistTemplates.isNotEmpty()
 
-        if (whitelistActive && rule.excludeSystemApps && target in systemApps) return false
+        if (whitelistActive && rule.excludeSystemApps &&
+            (target in systemApps || targetKey in systemApps)
+        ) return false
 
         val allowed = buildSet {
             if (whitelistActive) addAll(rule.extraAppList)
@@ -119,9 +126,12 @@ object VisibilityConfigCodec {
             blacklistTemplates.forEach { addAll(it.appList) }
         }
 
-        if (whitelistActive && target !in allowed) return true
-        return target in denied
+        if (whitelistActive && targetKeys.none { it in allowed }) return true
+        return targetKeys.any { it in denied }
     }
+
+    private fun userScoped(value: String): String =
+        if (':' in value) value else "0:$value"
 
     private fun normalizeLogSize(value: Int): Int = when {
         value < 384 -> 256
