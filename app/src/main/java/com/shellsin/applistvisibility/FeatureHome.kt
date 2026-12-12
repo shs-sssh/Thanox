@@ -2336,7 +2336,7 @@ private fun AllAppsScreen(onBack: () -> Unit) {
                             runCatching {
                                 val launcherApps = context.getSystemService(android.content.pm.LauncherApps::class.java)
                                     ?: error("LauncherApps unavailable")
-                                val user = android.os.UserHandle.of(app.userId)
+                                val user = android.os.UserHandle.getUserHandleForUid(app.fullUid)
                                 val activity = launcherApps.getActivityList(app.packageName, user).firstOrNull()
                                     ?: error("该空间没有可启动的 Activity")
                                 launcherApps.startMainActivity(activity.componentName, user, null, null)
