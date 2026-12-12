@@ -366,7 +366,13 @@ final class AppListVisibilityHook {
                     int uid = Binder.getCallingUid();
                     if (uid == SYSTEM_UID || param.args.length == 0 || param.args[0] == null) return;
                     String targetPackage = String.valueOf(param.args[0]);
-                    String[] callers = packageManager.getPackagesForUid(uid);
+                    String[] callers;
+                    long identity = Binder.clearCallingIdentity();
+                    try {
+                        callers = packageManager.getPackagesForUid(uid);
+                    } finally {
+                        Binder.restoreCallingIdentity(identity);
+                    }
                     RuleConfig config = CONFIG.get();
                     if (callers == null) return;
                     for (String caller : callers) {
