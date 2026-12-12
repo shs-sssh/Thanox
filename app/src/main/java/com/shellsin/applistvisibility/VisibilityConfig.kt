@@ -103,14 +103,24 @@ object VisibilityConfigCodec {
         if (caller == target) return false
 
         val rule = config.scope[caller] ?: return false
-        if (rule.useWhitelist && rule.excludeSystemApps && target in systemApps) return false
-        if (target in rule.extraAppList) return !rule.useWhitelist
+        val templates = rule.applyTemplates.mapNotNull(config.templates::get)
+        val whitelistTemplates = templates.filter { it.isWhitelist }
+        val blacklistTemplates = templates.filterNot { it.isWhitelist }
+        val whitelistActive = rule.useWhitelist || whitelistTemplates.isNotEmpty()
 
-        for (templateName in rule.applyTemplates) {
-            val template = config.templates[templateName] ?: continue
-            if (target in template.appList) return !rule.useWhitelist
+        if (whitelistActive && rule.excludeSystemApps && target in systemApps) return false
+
+        val allowed = buildSet {
+            if (whitelistActive) addAll(rule.extraAppList)
+            whitelistTemplates.forEach { addAll(it.appList) }
         }
-        return rule.useWhitelist
+        val denied = buildSet {
+            if (!whitelistActive) addAll(rule.extraAppList)
+            blacklistTemplates.forEach { addAll(it.appList) }
+        }
+
+        if (whitelistActive && target !in allowed) return true
+        return target in denied
     }
 
     private fun normalizeLogSize(value: Int): Int = when {
