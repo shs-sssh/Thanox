@@ -1557,8 +1557,12 @@ internal class SystemServerHook(private val module: XposedModule) {
             when (method.name) {
                 "onRecentTaskRemoved" -> {
                     val removedTask = args?.firstOrNull()
-                    if (removedTask != null) featureWorkerHandler.post {
-                        onRecentTaskRemoved(context, removedTask)
+                    val wasTrimmed = args?.getOrNull(1) as? Boolean ?: false
+                    val systemWillKillProcess = args?.getOrNull(2) as? Boolean ?: false
+                    if (removedTask != null && !wasTrimmed && !systemWillKillProcess) {
+                        featureWorkerHandler.post {
+                            onRecentTaskRemoved(context, removedTask)
+                        }
                     }
                     null
                 }
