@@ -989,8 +989,9 @@ private fun PermissionOperationsScreen(
     val visibleGroups = groups.mapNotNull { group ->
         val filteredApps = group.apps.filter(::appMatchesFilter)
         if (filteredApps.isEmpty() || (search.isNotBlank() &&
-                group.operation.name.contains(search, true).not() &&
-                group.operation.permission.contains(search, true).not())) null
+                !localizedAppOpName(group.operation).contains(search, true) &&
+                !group.operation.name.contains(search, true) &&
+                !group.operation.permission.contains(search, true))) null
         else group.copy(apps = filteredApps)
     }
 
