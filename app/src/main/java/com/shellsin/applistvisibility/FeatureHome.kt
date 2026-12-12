@@ -1341,11 +1341,36 @@ private fun FeatureGlobalSettingsScreen(
                     SkipOption("有可见窗口时跳过", config.standbyBypassVisibleWindows) { save(config.copy(standbyBypassVisibleWindows = it)) }
                     SkipOption("阻止后台服务重启", config.standbyBlockServiceRestart) { save(config.copy(standbyBlockServiceRestart = it)) }
                 }
-                FeatureEntry.PERMISSIONS -> Text("权限模式在应用详情中设置。")
-                FeatureEntry.WAKE_LOCK -> Text("唤醒锁标签规则在应用详情中设置。")
-                FeatureEntry.SHORTCUTS -> Text("快捷方式标签与正则规则在应用详情中设置。")
-                FeatureEntry.SENSORS -> Text("当前 Java 实现拦截的是目标应用进程内的 SensorManager 调用；仅挂载 system_server/Android 框架作用域不会进入目标应用进程，因此这项目前不能按原版逻辑保证生效。不会擅自要求你逐个添加应用作用域，仍需补齐真正的系统服务/原生层拦截路径。")
-                FeatureEntry.PRIVACY -> Text("设备与 SIM 身份字段在应用详情中设置。")
+                FeatureEntry.PERMISSIONS -> {
+                    SkipOption("启用权限管理", config.appOpsEnabled) {
+                        save(config.copy(appOpsEnabled = it))
+                    }
+                    Text("权限模式在应用详情中设置。")
+                }
+                FeatureEntry.WAKE_LOCK -> {
+                    SkipOption("启用唤醒锁拦截", config.wakeLockEnabled) {
+                        save(config.copy(wakeLockEnabled = it))
+                    }
+                    Text("唤醒锁标签规则在应用详情中设置。")
+                }
+                FeatureEntry.SHORTCUTS -> {
+                    SkipOption("启用快捷方式净化", config.shortcutCleanerEnabled) {
+                        save(config.copy(shortcutCleanerEnabled = it))
+                    }
+                    Text("快捷方式标签与正则规则在应用详情中设置。")
+                }
+                FeatureEntry.SENSORS -> {
+                    SkipOption("启用传感器拦截策略", config.sensorOffEnabled) {
+                        save(config.copy(sensorOffEnabled = it))
+                    }
+                    Text("传感器拦截路径仍需补齐 system_server/原生服务侧实现；当前开关只保存策略，不代表拦截已生效。")
+                }
+                FeatureEntry.PRIVACY -> {
+                    SkipOption("启用隐匿配置", config.privacyEnabled) {
+                        save(config.copy(privacyEnabled = it))
+                    }
+                    Text("设备与 SIM 身份字段在应用详情中设置。")
+                }
                 else -> Unit
             }
         }
