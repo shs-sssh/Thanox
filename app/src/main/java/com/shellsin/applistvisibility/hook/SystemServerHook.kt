@@ -1116,8 +1116,18 @@ internal class SystemServerHook(private val module: XposedModule) {
     private fun reloadFeatureConfig(context: Context) {
         runCatching {
             val result = context.contentResolver.call(ConfigStore.CONFIG_URI, "getFeatureConfig", null, null)
-            featureConfig.set(ThanoxFeatureConfigCodec.decode(result?.getString("json")))
+            val next = ThanoxFeatureConfigCodec.decode(result?.getString("json"))
+            val wasLoaded = featureConfigLoaded
+            val previous = featureConfig.getAndSet(next)
             featureConfigLoaded = true
+            if (wasLoaded && next.manualCleanupRequestId > previous.manualCleanupRequestId) {
+                if (next.backgroundRunningEnabled) {
+                    cleanupHandler.post { runBackgroundCleanup(context) }
+                    log(Log.INFO, "Manual one-tap background cleanup requested")
+                } else {
+                    log(Log.INFO, "Ignored one-tap cleanup: background-running feature disabled")
+                }
+            }
         }.onFailure { log(Log.WARN, "Feature config read failed; will retry: $it") }
     }
 
