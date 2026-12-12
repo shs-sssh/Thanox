@@ -3,7 +3,7 @@ package com.shellsin.applistvisibility
 import android.content.pm.ApplicationInfo
 import android.os.Looper
 import android.os.Handler
-import android.content.ContentObserver
+import android.database.ContentObserver
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
