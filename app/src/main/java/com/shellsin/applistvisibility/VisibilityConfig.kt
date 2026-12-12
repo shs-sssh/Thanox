@@ -34,7 +34,7 @@ object VisibilityConfigCodec {
                 val item = templateJson.optJSONObject(name) ?: return@forEach
                 templates[name] = VisibilityTemplate(
                     item.optBoolean("isWhitelist", false),
-                    item.optJSONArray("appList").toStringSet().mapTo(linkedSetOf(), ::userScoped)
+                    item.optJSONArray("appList").toStringSet().map { userScoped(it) }.toSet()
                 )
             }
 
@@ -46,7 +46,7 @@ object VisibilityConfigCodec {
                     useWhitelist = item.optBoolean("useWhitelist", false),
                     excludeSystemApps = item.optBoolean("excludeSystemApps", true),
                     applyTemplates = item.optJSONArray("applyTemplates").toStringSet(),
-                    extraAppList = item.optJSONArray("extraAppList").toStringSet().mapTo(linkedSetOf(), ::userScoped)
+                    extraAppList = item.optJSONArray("extraAppList").toStringSet().map { userScoped(it) }.toSet()
                 )
             }
 
