@@ -503,91 +503,114 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
             .onFailure { message = "读取应用列表失败：${it.message}" }
     }
 
-    fun isPackageEnabled(pkg: String): Boolean = when (entry) {
-        FeatureEntry.BACKGROUND_START -> pkg !in config.backgroundStartBlocked &&
-            "${apps.firstOrNull { it.packageName == pkg }?.uid?.div(100_000) ?: 0}:$pkg" !in config.backgroundStartBlocked
-        FeatureEntry.BACKGROUND_RUNNING -> pkg !in config.backgroundRunningCleanup &&
-            pkg !in config.backgroundRunningKeep
-        FeatureEntry.TASK_CLEANUP -> pkg in config.taskCleanupPackages
-        FeatureEntry.PERMISSIONS -> pkg in config.appOps
-        FeatureEntry.SMART_STANDBY -> pkg in config.smartStandbyPackages
-        FeatureEntry.WAKE_LOCK -> {
-            val observed = wakeLockObservations.filter { it.packageName == pkg }
-            observed.isNotEmpty() && observed.all { lock ->
-                config.wakeLockRules[pkg].orEmpty().any { rule ->
-                    rule.blocked && (rule.tag == "*" || rule.tag == lock.tag) &&
-                        (rule.flags == -1 || rule.flags == lock.flags)
+    fun packageKey(value: String): String =
+        if (':' in value) value else "${apps.firstOrNull { it.packageName == value }?.userId ?: 0}:$value"
+
+    fun packageName(value: String): String = value.substringAfter(':')
+    fun packageUserId(value: String): Int = value.substringBefore(':').toIntOrNull() ?: 0
+
+    fun isPackageEnabled(pkg: String): Boolean {
+        val key = packageKey(pkg)
+        val name = packageName(key)
+        return when (entry) {
+            FeatureEntry.BACKGROUND_START -> {
+                val explicitlyAllowed = key in config.backgroundStartAllowed || name in config.backgroundStartAllowed
+                explicitlyAllowed || (key !in config.backgroundStartBlocked && name !in config.backgroundStartBlocked)
+            }
+            FeatureEntry.BACKGROUND_RUNNING -> key !in config.backgroundRunningCleanup &&
+                name !in config.backgroundRunningCleanup &&
+                key !in config.backgroundRunningKeep && name !in config.backgroundRunningKeep
+            FeatureEntry.TASK_CLEANUP -> key in config.taskCleanupPackages || name in config.taskCleanupPackages
+            FeatureEntry.PERMISSIONS -> key in config.appOps || name in config.appOps
+            FeatureEntry.SMART_STANDBY -> key in config.smartStandbyPackages || name in config.smartStandbyPackages
+            FeatureEntry.WAKE_LOCK -> {
+                val userId = packageUserId(key)
+                val observed = wakeLockObservations.filter { it.packageName == name && it.userId == userId }
+                val rules = config.wakeLockRules[key] ?: config.wakeLockRules[name].orEmpty()
+                observed.isNotEmpty() && observed.all { lock ->
+                    rules.any { rule ->
+                        rule.blocked && (rule.tag == "*" || rule.tag == lock.tag) &&
+                            (rule.flags == -1 || rule.flags == lock.flags)
+                    }
                 }
             }
+            FeatureEntry.SHORTCUTS -> key in config.shortcutPackages || name in config.shortcutPackages
+            FeatureEntry.SENSORS -> (config.sensorModes[key] ?: config.sensorModes[name]
+                ?: FeaturePolicyEngine.SensorMode.DEFAULT.value) != FeaturePolicyEngine.SensorMode.DEFAULT.value
+            FeatureEntry.PRIVACY -> key in config.identityProfileByPackage || name in config.identityProfileByPackage
+            else -> false
         }
-        FeatureEntry.SHORTCUTS -> pkg in config.shortcutPackages
-        FeatureEntry.SENSORS -> (config.sensorModes[pkg] ?: FeaturePolicyEngine.SensorMode.DEFAULT.value) != FeaturePolicyEngine.SensorMode.DEFAULT.value
-        FeatureEntry.PRIVACY -> pkg in config.identityProfileByPackage
-        else -> false
     }
 
     fun packageEnabledConfig(
         base: ThanoxFeatureConfig,
         pkg: String,
         enabled: Boolean
-    ): ThanoxFeatureConfig = when (entry) {
-        FeatureEntry.BACKGROUND_START -> base.copy(
-            backgroundStartBlocked = if (enabled) base.backgroundStartBlocked - pkg else base.backgroundStartBlocked + pkg,
-            backgroundStartAllowed = if (enabled) base.backgroundStartAllowed + pkg else base.backgroundStartAllowed - pkg
-        )
-        FeatureEntry.BACKGROUND_RUNNING -> base.copy(
-            backgroundRunningCleanup = if (enabled) base.backgroundRunningCleanup - pkg else base.backgroundRunningCleanup + pkg,
-            backgroundRunningKeep = base.backgroundRunningKeep - pkg
-        )
-        FeatureEntry.TASK_CLEANUP -> base.copy(
-            taskCleanupPackages = if (enabled) base.taskCleanupPackages + pkg else base.taskCleanupPackages - pkg
-        )
-        FeatureEntry.PERMISSIONS -> base.copy(
-            appOps = if (enabled) base.appOps + (pkg to base.appOps[pkg].orEmpty()) else base.appOps - pkg
-        )
-        FeatureEntry.SMART_STANDBY -> base.copy(
-            smartStandbyPackages = if (enabled) base.smartStandbyPackages + pkg else base.smartStandbyPackages - pkg
-        )
-        FeatureEntry.WAKE_LOCK -> {
-            val observed = wakeLockObservations.filter { it.packageName == pkg }
-            if (observed.isEmpty()) base
-            else {
-                val observedKeys = observed.map { it.tag to it.flags }.toSet()
-                val preserved = base.wakeLockRules[pkg].orEmpty().filterNot { rule ->
-                    (rule.tag == "*" && rule.flags == -1) ||
-                        observedKeys.any { (tag, flags) -> rule.tag == tag && rule.flags == flags }
+    ): ThanoxFeatureConfig {
+        val key = packageKey(pkg)
+        val name = packageName(key)
+        val userId = packageUserId(key)
+        return when (entry) {
+            FeatureEntry.BACKGROUND_START -> base.copy(
+                backgroundStartBlocked = if (enabled) base.backgroundStartBlocked - key else base.backgroundStartBlocked + key,
+                backgroundStartAllowed = if (enabled) base.backgroundStartAllowed + key else base.backgroundStartAllowed - key
+            )
+            FeatureEntry.BACKGROUND_RUNNING -> base.copy(
+                backgroundRunningCleanup = if (enabled) base.backgroundRunningCleanup - key else base.backgroundRunningCleanup + key,
+                backgroundRunningKeep = base.backgroundRunningKeep - key
+            )
+            FeatureEntry.TASK_CLEANUP -> base.copy(
+                taskCleanupPackages = if (enabled) base.taskCleanupPackages + key else base.taskCleanupPackages - key
+            )
+            FeatureEntry.PERMISSIONS -> base.copy(
+                appOps = if (enabled) base.appOps + (key to base.appOps[key].orEmpty()) else base.appOps - key
+            )
+            FeatureEntry.SMART_STANDBY -> base.copy(
+                smartStandbyPackages = if (enabled) base.smartStandbyPackages + key else base.smartStandbyPackages - key
+            )
+            FeatureEntry.WAKE_LOCK -> {
+                val observed = wakeLockObservations.filter { it.packageName == name && it.userId == userId }
+                if (observed.isEmpty()) base
+                else {
+                    val observedKeys = observed.map { it.tag to it.flags }.toSet()
+                    val preserved = base.wakeLockRules[key].orEmpty().filterNot { rule ->
+                        (rule.tag == "*" && rule.flags == -1) ||
+                            observedKeys.any { (tag, flags) -> rule.tag == tag && rule.flags == flags }
+                    }
+                    val selected = if (enabled) observed.map { lock ->
+                        WakeLockRule(lock.tag, lock.flags, true)
+                    } else emptyList()
+                    val nextRules = preserved + selected
+                    base.copy(
+                        wakeLockRules = if (nextRules.isEmpty()) base.wakeLockRules - key
+                            else base.wakeLockRules + (key to nextRules)
+                    )
                 }
-                val selected = if (enabled) observed.map { lock ->
-                    WakeLockRule(lock.tag, lock.flags, true)
-                } else emptyList()
-                val nextRules = preserved + selected
+            }
+            FeatureEntry.SHORTCUTS -> base.copy(
+                shortcutPackages = if (enabled) base.shortcutPackages + key else base.shortcutPackages - key
+            )
+            FeatureEntry.SENSORS -> base.copy(
+                sensorModes = if (enabled) base.sensorModes + (key to FeaturePolicyEngine.SensorMode.ALWAYS.value)
+                    else base.sensorModes - key
+            )
+            FeatureEntry.PRIVACY -> {
+                val profiles = if (base.identityProfiles.any { it.id == "default" }) base.identityProfiles
+                    else base.identityProfiles + IdentityProfile("default", "默认隐匿配置", emptyMap())
                 base.copy(
-                    wakeLockRules = if (nextRules.isEmpty()) base.wakeLockRules - pkg
-                        else base.wakeLockRules + (pkg to nextRules)
+                    identityProfiles = profiles,
+                    identityProfileByPackage = if (enabled) base.identityProfileByPackage + (key to "default")
+                        else base.identityProfileByPackage - key
                 )
             }
+            else -> base
         }
-        FeatureEntry.SHORTCUTS -> base.copy(
-            shortcutPackages = if (enabled) base.shortcutPackages + pkg else base.shortcutPackages - pkg
-        )
-        FeatureEntry.SENSORS -> base.copy(
-            sensorModes = if (enabled) base.sensorModes + (pkg to FeaturePolicyEngine.SensorMode.ALWAYS.value) else base.sensorModes - pkg
-        )
-        FeatureEntry.PRIVACY -> {
-            val profiles = if (base.identityProfiles.any { it.id == "default" }) base.identityProfiles
-                else base.identityProfiles + IdentityProfile("default", "默认隐匿配置", emptyMap())
-            base.copy(
-                identityProfiles = profiles,
-                identityProfileByPackage = if (enabled) base.identityProfileByPackage + (pkg to "default")
-                    else base.identityProfileByPackage - pkg
-            )
-        }
-        else -> base
     }
 
     fun requestPackageScope(pkg: String) {
         if (entry == FeatureEntry.PRIVACY) {
-            ThanoxRemoteConfig.requestScope(pkg) { _, result -> message = "$pkg：$result" }
+            val name = packageName(packageKey(pkg))
+            ThanoxRemoteConfig.requestScope(name) { _, result -> message = "$name：$result" }
         }
     }
 
