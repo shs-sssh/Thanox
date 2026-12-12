@@ -764,9 +764,9 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                 count = selectedForBatch.size,
                 visibleCount = visibleApps.size,
                 allVisibleSelected = visibleApps.isNotEmpty() &&
-                    visibleApps.all { it.packageName in selectedForBatch },
+                    visibleApps.all { it.key in selectedForBatch },
                 onSelectAll = { checked ->
-                    val visiblePackages = visibleApps.map { it.packageName }.toSet()
+                    val visiblePackages = visibleApps.map { it.key }.toSet()
                     selectedForBatch = if (checked) selectedForBatch + visiblePackages
                         else selectedForBatch - visiblePackages
                 },
@@ -798,9 +798,9 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
             )
 
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                items(visibleApps, key = { it.packageName }) { app ->
-                    val batchSelected = app.packageName in selectedForBatch
-                    val checked = isPackageEnabled(app.packageName)
+                items(visibleApps, key = { it.key }) { app ->
+                    val batchSelected = app.key in selectedForBatch
+                    val checked = isPackageEnabled(app.key)
                     FeatureAppListRow(
                         app = app,
                         checked = checked,
@@ -809,7 +809,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                             if (selectedForBatch.isNotEmpty()) {
                                 selectedForBatch = if (batchSelected) selectedForBatch - app.packageName
                                     else selectedForBatch + app.packageName
-                            } else setPackageEnabled(app.packageName, !checked)
+                            } else setPackageEnabled(app.key, !checked)
                         },
                         onLongClick = {
                             selectedForBatch = if (batchSelected) selectedForBatch - app.packageName
