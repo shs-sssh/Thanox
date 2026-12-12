@@ -68,6 +68,28 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+private data class PrivacyAccessRecord(
+    val packageName: String,
+    val userId: Int,
+    val field: String,
+    val timeMills: Long
+)
+
+private fun privacyFieldLabel(field: String): String = when (field) {
+    "android_id" -> "Android ID"
+    "device_id" -> "Device ID"
+    "line1_number" -> "本机号码"
+    "sim_serial" -> "SIM 卡序列号"
+    "sim_country_iso" -> "SIM 国家代码"
+    "sim_operator" -> "SIM 运营商代码"
+    "sim_operator_name" -> "SIM 运营商名称"
+    "network_country_iso" -> "网络国家代码"
+    "network_operator" -> "网络运营商代码"
+    "network_operator_name" -> "网络运营商名称"
+    "serial" -> "设备序列号"
+    else -> field
+}
+
 internal data class HomeApp(
     val packageName: String,
     val label: String,
@@ -1763,6 +1785,8 @@ private fun PrivacySettingsScreen(
 ) {
     val context = LocalContext.current
     var selectingApps by remember { mutableStateOf(false) }
+    var showingRecords by remember { mutableStateOf(false) }
+    var privacyRecords by remember { mutableStateOf<List<PrivacyAccessRecord>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var appFilter by remember { mutableStateOf(AppListFilter.THIRD_PARTY) }
     var selectedProfileId by remember { mutableStateOf(config.identityProfiles.firstOrNull()?.id.orEmpty()) }
@@ -1839,7 +1863,36 @@ private fun PrivacySettingsScreen(
     }
 
     BackHandler(enabled = true) {
-        if (selectingApps) selectingApps = false else onBack()
+        when {
+            showingRecords -> showingRecords = false
+            selectingApps -> selectingApps = false
+            else -> onBack()
+        }
+    }
+
+    LaunchedEffect(showingRecords) {
+        if (showingRecords) {
+            val raw = runCatching {
+                context.contentResolver.call(ConfigStore.CONFIG_URI, "getPrivacyCheatRecords", null, null)
+                    ?.getString("json")
+            }.getOrNull()
+            privacyRecords = runCatching {
+                val array = org.json.JSONArray(raw ?: "[]")
+                buildList {
+                    for (index in 0 until array.length()) {
+                        val row = array.optJSONObject(index) ?: continue
+                        add(
+                            PrivacyAccessRecord(
+                                packageName = row.optString("packageName"),
+                                userId = row.optInt("userId", 0),
+                                field = row.optString("field"),
+                                timeMills = row.optLong("timeMills", 0L)
+                            )
+                        )
+                    }
+                }.asReversed()
+            }.getOrDefault(emptyList())
+        }
     }
 
     fun createProfile() {
@@ -1889,7 +1942,7 @@ private fun PrivacySettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (selectingApps) "选择隐匿应用" else "隐匿身份配置") },
+                title = { Text(when { showingRecords -> "隐匿访问记录"; selectingApps -> "选择隐匿应用"; else -> "隐匿身份配置" }) },
                 navigationIcon = {
                     TextButton(onClick = {
                         if (selectingApps) selectingApps = false else onBack()
@@ -1898,7 +1951,40 @@ private fun PrivacySettingsScreen(
             )
         }
     ) { padding ->
-        if (!selectingApps) {
+        if (showingRecords) {
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("${privacyRecords.size} 条记录", Modifier.weight(1f))
+                    TextButton(onClick = {
+                        context.contentResolver.call(ConfigStore.CONFIG_URI, "clearPrivacyCheatRecords", null, null)
+                        privacyRecords = emptyList()
+                    }) { Text("清空记录") }
+                }
+                LazyColumn {
+                    items(privacyRecords, key = { "${it.timeMills}:${it.packageName}:${it.field}" }) { record ->
+                        val appLabel = apps.firstOrNull {
+                            it.packageName == record.packageName && it.userId == record.userId
+                        }?.label ?: record.packageName
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(appLabel, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "${record.packageName} · 用户空间 ${record.userId}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                "${privacyFieldLabel(record.field)} · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.timeMills))}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        } else if (!selectingApps) {
             Column(
                 Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -2033,6 +2119,12 @@ private fun PrivacySettingsScreen(
                         )
                     }
                     Text("已绑定应用：${selectedPackages.size} 个")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("通知需要系统授予本应用通知权限", Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { showingRecords = true }) { Text("访问记录") }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = ::saveProfile, modifier = Modifier.weight(1f)) {
                             Text("保存并同步配置")
