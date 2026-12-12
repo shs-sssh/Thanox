@@ -8,9 +8,9 @@ data class InstalledAppSnapshot(
     val packageName: String,
     val label: String,
     val uid: Int,
+    val userId: Int,
     val system: Boolean
 ) {
-    val userId: Int get() = uid / 100_000
     val key: String get() = "$userId:$packageName"
 }
 
@@ -52,6 +52,7 @@ object ConfigStore {
                             packageName = packageName,
                             label = row.optString("label", packageName).ifBlank { packageName },
                             uid = uid,
+                            userId = row.optInt("userId", uid / 100_000),
                             system = row.optBoolean("system", false)
                         )
                     )
