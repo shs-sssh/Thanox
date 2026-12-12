@@ -676,7 +676,10 @@ private fun AppCheckListDialog(
             Column {
                 OutlinedTextField(value = search, onValueChange = { search = it }, label = { Text("搜索应用") }, singleLine = true)
                 LazyColumn(Modifier.height(360.dp)) {
-                    items(apps.filter { search.isBlank() || it.label.contains(search, true) || it.packageName.contains(search, true) }, key = { it.packageName }) { app ->
+                    val filteredApps = apps
+                        .filter { search.isBlank() || it.label.contains(search, true) || it.packageName.contains(search, true) }
+                        .sortedByDescending { it.packageName in selected }
+                    items(filteredApps, key = { it.packageName }) { app ->
                         Row(
                             Modifier.fillMaxWidth().clickable {
                                 if (app.packageName in selected) selected.remove(app.packageName) else selected.add(app.packageName)
