@@ -294,6 +294,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 }
         }.onFailure {
             log(Log.WARN, "Archived-package hook unavailable: $it")
+            throw it
         }
     }
 
@@ -330,6 +331,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 }
         }.onFailure {
             log(Log.WARN, "PlatformCompat hook unavailable: $it")
+            throw it
         }
     }
 
@@ -337,8 +339,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private fun installBackgroundStartHooks(loader: ClassLoader, context: Context) {
         val firewall = runCatching { loader.loadClass("com.android.server.firewall.IntentFirewall") }
             .getOrNull() ?: run {
-            log(Log.WARN, "IntentFirewall class unavailable; background-start hooks skipped")
-            return
+            error("IntentFirewall class unavailable; background-start hooks skipped")
         }
         val methods = firewall.declaredMethods.filter { method ->
             ((method.name == "checkBroadcast" && method.parameterTypes.size >= 5) ||
@@ -346,8 +347,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 method.returnType == Boolean::class.javaPrimitiveType
         }
         if (methods.isEmpty()) {
-            log(Log.WARN, "IntentFirewall start-check methods unavailable")
-            return
+            error("IntentFirewall start-check methods unavailable")
         }
         methods.forEach { method ->
             runCatching {
@@ -451,7 +451,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                     }
             }
             log(Log.INFO, "Smart-standby service restart hooks installed: ${methods.size}")
-        }.onFailure { log(Log.WARN, "Smart-standby service restart hook unavailable: $it") }
+        }.onFailure { log(Log.WARN, "Smart-standby service restart hook unavailable: $it"); throw it }
     }
 
     private fun installSmartStandbyHook(loader: ClassLoader, context: Context) {
@@ -487,7 +487,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                     }
             }
             log(Log.INFO, "Smart-standby activity-state hooks installed: ${methods.size}")
-        }.onFailure { log(Log.WARN, "Smart-standby hooks unavailable: $it") }
+        }.onFailure { log(Log.WARN, "Smart-standby hooks unavailable: $it"); throw it }
     }
 
     private fun runSmartStandby(context: Context, packageName: String, userId: Int, record: Any) {
@@ -618,7 +618,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                     }
             }
             log(Log.INFO, "Dynamic shortcut filtering hooks installed: ${methods.size}")
-        }.onFailure { log(Log.WARN, "Dynamic shortcut hooks unavailable: $it") }
+        }.onFailure { log(Log.WARN, "Dynamic shortcut hooks unavailable: $it"); throw it }
     }
 
     private fun installAppOpsHook(loader: ClassLoader, context: Context) {
@@ -654,7 +654,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                     }
             }
             log(Log.INFO, "AppOps permission hooks installed: ${methods.size}")
-        }.onFailure { log(Log.WARN, "AppOps hooks unavailable: $it") }
+        }.onFailure { log(Log.WARN, "AppOps hooks unavailable: $it"); throw it }
     }
 
     private fun installWakeLockHook(loader: ClassLoader, context: Context) {
@@ -696,7 +696,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                     }
             }
             log(Log.INFO, "Wake-lock acquisition hooks installed: ${methods.size}")
-        }.onFailure { log(Log.WARN, "Wake-lock hook unavailable: $it") }
+        }.onFailure { log(Log.WARN, "Wake-lock hook unavailable: $it"); throw it }
     }
 
     private fun installTaskRemovalHook(loader: ClassLoader, context: Context?) {
@@ -729,7 +729,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             }
             taskConstructorHooksInstalled = true
             log(Log.INFO, "ActivityTaskManager constructor hooks installed")
-        }.onFailure { log(Log.WARN, "Task-removal hook unavailable: $it") }
+        }.onFailure { log(Log.WARN, "Task-removal hook unavailable: $it"); throw it }
     }
 
     private fun registerTaskCallback(atm: Any, loader: ClassLoader, context: Context) {
@@ -818,7 +818,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.onFailure { log(Log.WARN, "Task-removal cleanup failed safely: $it") }
     }
 
-    private fun forceStopPackage(packageName: String, userId: Int) {
+    private fun forceStopPackage(packageName: String, userId: Int, reason: String) {
         val service = Class.forName("android.app.ActivityManager")
             .getDeclaredMethod("getService").apply { isAccessible = true }.invoke(null)
             ?: error("ActivityManager service unavailable")
@@ -827,7 +827,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 it.parameterTypes[0] == String::class.java &&
                 it.parameterTypes[1] == Int::class.javaPrimitiveType
         } ?: error("IActivityManager.forceStopPackage unavailable")
-        method.invoke(service, packageName, userId, "Thanox task removal")
+        method.invoke(service, packageName, userId, reason)
     }
 
     private fun canonicalAppOp(op: Int): Int = runCatching {
@@ -877,7 +877,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
             })
-        }.onFailure { log(Log.WARN, "Unable to register screen state receiver: $it") }
+        }.onFailure { log(Log.WARN, "Unable to register screen state receiver: $it"); throw it }
     }
 
     private fun runBackgroundCleanup(context: Context) {
@@ -925,7 +925,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         hasForegroundService = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
                     )
                     if (FeaturePolicyEngine.shouldRunScreenOffCleanup(cfg, state)) {
-                        activityManager.killBackgroundProcesses(pkg)
+                        forceStopPackage(pkg, userId, "Thanox screen-off cleanup")
                         cleaned++
                     }
                 }
