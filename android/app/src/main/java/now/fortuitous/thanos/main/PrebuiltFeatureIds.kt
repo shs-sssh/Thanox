@@ -64,5 +64,7 @@ object PrebuiltFeatureIds {
     const val ID_SHORTCUT_CLEANER = 34
     const val ID_UPDATE_BLOCKER = 35
 
+    const val ID_APP_LIST_VISIBILITY = 36
+
     fun Int.isValidId() = this >= ID_ONE_KEY_CLEAR
 }
