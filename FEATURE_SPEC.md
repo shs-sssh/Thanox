@@ -1,6 +1,6 @@
 # Thanox Lite — Feature Parity Specification
 
-This document is the implementation checklist for the eleven requested Thanox functions. It is based on the public Thanox manager UI, public AIDL contracts, public framework bridge hooks, Chinese resources, and public configuration assets.
+This document is the implementation checklist for the ten retained Thanox functions. It is based on the public Thanox manager UI, public AIDL contracts, public framework bridge hooks, Chinese resources, and public configuration assets.
 
 **Source limitation:** `Tornaco/Thanox-Internal` is a private submodule. Its repository metadata and contents return HTTP 404 under the currently connected GitHub authorization. Its server-side implementation has not been inspected. The checklist below records publicly verifiable behavior; undocumented private edge cases must be validated through observable tests.
 
@@ -178,30 +178,7 @@ This document is the implementation checklist for the eleven requested Thanox fu
 - Same shortcut label in a different package follows that package's rule.
 - Static/pinned shortcuts remain unaffected unless an explicit matching policy is added.
 
-## 8. 关闭传感器 — Per-app sensor blocking
-
-### Publicly verified contract
-- Global enable/disable switch.
-- Per-app mode:
-  - default,
-  - disable for the first six seconds after app start,
-  - always disable.
-- Public UI calls for LSPosed/Xposed scope to be enabled for the target app.
-
-### Required parity
-- Implement in the target app process, not only in system_server.
-- Apply first-six-seconds timing from process/app startup and stop blocking after six seconds.
-- Always mode remains active for the process lifetime.
-- Default mode must preserve Android behavior.
-- Scope absence or hook failure must be reported clearly.
-
-### Acceptance tests
-- Default mode produces no change.
-- First-six-seconds mode blocks only during the six-second window.
-- Always mode blocks throughout the process.
-- A non-scoped app is not affected.
-
-## 9. 隐匿 — Identity data masking
+## 8. 隐匿 — Identity data masking
 
 ### Publicly verified contract
 - Global privacy/identity masking switch.
@@ -236,12 +213,12 @@ This document is the implementation checklist for the eleven requested Thanox fu
 - Privacy records include package, requested field and time.
 
 
-## 10. 隐藏应用列表 — App list visibility
+## 9. 隐藏应用列表 — App list visibility
 - Preserve the independent feature already ported in this branch: per-caller app visibility rules, whitelist/blacklist, templates, additional package entries, logs, and App Data Isolation compatibility handling.
 - The hook runs in system_server and must fail open if Android's AppsFilter signatures differ.
 - Acceptance: configured caller sees only the intended package set; unconfigured callers retain normal visibility; system/critical packages are never hidden.
 
-## 11. 查看全部应用 — All-app manager
+## 10. 查看全部应用 — All-app manager
 - Display installed user and system applications with label and package name.
 - Support search, launch, and open Android App Info.
 - This is a manager navigation page, not a privileged process-management feature.
