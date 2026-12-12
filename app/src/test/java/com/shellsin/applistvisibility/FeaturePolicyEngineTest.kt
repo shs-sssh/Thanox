@@ -64,6 +64,16 @@ class FeaturePolicyEngineTest {
         assertFalse(FeaturePolicyEngine.isWakeLockBlocked(config, app, "gps", 2))
     }
 
+    @Test fun wakeLockWildcardBlocksAllTagsAndFlagsForOnlyTheSelectedApp() {
+        val config = ThanoxFeatureConfig(
+            wakeLockEnabled = true,
+            wakeLockRules = mapOf(app.key to listOf(WakeLockRule("*", -1)))
+        )
+        assertTrue(FeaturePolicyEngine.isWakeLockBlocked(config, app, "gps", 1))
+        assertTrue(FeaturePolicyEngine.isWakeLockBlocked(config, app, "audio", 6))
+        assertFalse(FeaturePolicyEngine.isWakeLockBlocked(config, PackageUser("other.app", 0), "gps", 1))
+    }
+
     @Test fun shortcutRulesArePackageScopedAndSupportRegex() {
         val config = ThanoxFeatureConfig(
             shortcutCleanerEnabled = true,
