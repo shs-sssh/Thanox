@@ -37,18 +37,18 @@ import androidx.compose.ui.unit.dp
 
 private data class HomeApp(val packageName: String, val label: String, val system: Boolean)
 
-private enum class FeatureEntry(val title: String, val summary: String) {
-    BACKGROUND_START("后台启动", "控制应用从后台发起活动、广播和服务启动"),
-    BACKGROUND_RUNNING("后台运行", "息屏后按规则清理后台应用并保留指定应用"),
-    TASK_CLEANUP("任务清理", "从最近任务移除应用后执行清理"),
-    PERMISSIONS("权限管理", "按应用管理 AppOps 权限模式"),
-    SMART_STANDBY("乖巧模式", "应用进入后台时执行服务和待机规则"),
-    WAKE_LOCK("唤醒拦截", "按应用、标签和标志位管理唤醒锁"),
-    SHORTCUTS("净化快捷方式", "按标签规则清理应用动态快捷方式"),
-    SENSORS("关闭传感器", "按应用设置启动前六秒或始终拦截"),
-    PRIVACY("隐匿", "按应用套用设备与 SIM 身份字段配置"),
-    APP_VISIBILITY("隐藏应用列表", "管理其他应用可见的应用列表"),
-    ALL_APPS("查看全部应用", "查看已安装应用并打开应用信息或启动应用")
+private enum class FeatureEntry(val icon: String, val title: String, val summary: String) {
+    BACKGROUND_START("🚀", "后台启动", "控制应用从后台发起活动、广播和服务启动"),
+    BACKGROUND_RUNNING("🌙", "后台运行", "息屏后按规则清理后台应用并保留指定应用"),
+    TASK_CLEANUP("🧹", "任务清理", "从最近任务移除应用后执行清理"),
+    PERMISSIONS("🔐", "权限管理", "按应用管理 AppOps 权限模式"),
+    SMART_STANDBY("🐾", "乖巧模式", "应用进入后台时执行服务和待机规则"),
+    WAKE_LOCK("⏱️", "唤醒拦截", "按应用、标签和标志位管理唤醒锁"),
+    SHORTCUTS("🧼", "净化快捷方式", "按标签规则清理应用动态快捷方式"),
+    SENSORS("📡", "关闭传感器", "按应用设置启动前六秒或始终拦截"),
+    PRIVACY("🕶️", "隐匿", "按应用套用设备与 SIM 身份字段配置"),
+    APP_VISIBILITY("🙈", "隐藏应用列表", "管理其他应用可见的应用列表"),
+    ALL_APPS("📱", "查看全部应用", "查看已安装应用并打开应用信息或启动应用")
 }
 
 @Composable
@@ -75,9 +75,12 @@ private fun HomeMenu(onSelect: (FeatureEntry) -> Unit) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(FeatureEntry.entries) { item ->
                     Card(modifier = Modifier.fillMaxWidth().clickable { onSelect(item) }) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(item.title, style = MaterialTheme.typography.titleMedium)
-                            Text(item.summary, style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.icon, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(end = 14.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                Text(item.summary, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
