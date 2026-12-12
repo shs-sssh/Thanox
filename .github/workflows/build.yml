@@ -35,8 +35,12 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
-      - name: Install Android SDK packages
-        run: sdkmanager --channel=3 --install "platforms;android-37" "build-tools;37.0.0"
+      - name: Inspect Android 17 SDK packages
+        run: |
+          android sdk list --all --canary | tee /tmp/android-sdk-packages.txt
+          grep -Ei 'platforms/android-37|build-tools/37|cinnamon' /tmp/android-sdk-packages.txt || true
+      - name: Install Android 17 SDK packages
+        run: android sdk install --canary platforms/android-37 build-tools/37.0.0
       - name: Build debug APK
         run: |
           chmod +x ./gradlew
