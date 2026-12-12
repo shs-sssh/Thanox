@@ -36,6 +36,7 @@ import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ConcurrentHashMap
@@ -726,7 +727,8 @@ internal class SystemServerHook(private val module: XposedModule) {
         val methods = firewall.declaredMethods.filter { method ->
             ((method.name == "checkBroadcast" && method.parameterTypes.size >= 5) ||
                 (method.name == "checkStartActivity" && method.parameterTypes.size >= 2)) &&
-                method.returnType == Boolean::class.javaPrimitiveType
+                method.returnType == Boolean::class.javaPrimitiveType &&
+                !Modifier.isAbstract(method.modifiers)
         }
         val hookedNames = methods.map { it.name }.toSet()
         if (!hookedNames.containsAll(setOf("checkBroadcast", "checkStartActivity"))) {
@@ -876,9 +878,19 @@ internal class SystemServerHook(private val module: XposedModule) {
                 method.name == "resolveService" && p.size >= 5 && p[0] == Intent::class.java &&
                     p[1] == String::class.java && p[3] == Int::class.javaPrimitiveType &&
                     p[4] == Int::class.javaPrimitiveType &&
-                    method.returnType.name == "android.content.pm.ResolveInfo"
+                    method.returnType.name == "android.content.pm.ResolveInfo" &&
+                    !Modifier.isAbstract(method.modifiers) &&
+                    !Modifier.isStatic(method.modifiers)
             }.distinctBy { it.toGenericString() }.toList()
-        if (resolveMethods.isEmpty()) error("PackageManagerInternal.resolveService(Intent, ..., userId, callingUid) not found")
+        if (resolveMethods.isEmpty()) {
+            // Android 17 exposes an abstract API declaration on PackageManagerInternal.
+            // LibXposed cannot hook that declaration. IntentFirewall and ProcessList
+            // still enforce background-start policy, so do not fail the whole installer
+            // and trigger a five-second retry loop that repeatedly hooks prior methods.
+            log(Log.WARN, "No concrete PackageManagerInternal.resolveService implementation; resolver sub-hook skipped")
+            backgroundServiceResolverHookInstalled.set(true)
+            return
+        }
         resolveMethods.forEach { method ->
             method.isAccessible = true
             module.hook(method)
