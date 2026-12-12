@@ -28,12 +28,14 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 internal class SystemServerHook(private val module: XposedModule) {
     private val config = AtomicReference(VisibilityConfig())
     private val featureConfig = AtomicReference(ThanoxFeatureConfig())
     private val filterCount = AtomicInteger(0)
+    private val standbyBlockedPackages = ConcurrentHashMap.newKeySet<String>()
     private val lastLoggedCaller = AtomicReference<String?>(null)
     @Volatile private var installed = false
     @Volatile private var taskCallbackInstalled = false
@@ -65,6 +67,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         installAppOpsHook(loader, context)
         installShortcutHooks(loader, context)
         installSmartStandbyHook(loader, context)
+        installStandbyServiceRestartHook(loader, context)
         installArchivedPackageHook(loader, context)
         installPlatformCompatHook(loader, context)
         registerConfigObserver(context)
@@ -383,6 +386,43 @@ internal class SystemServerHook(private val module: XposedModule) {
 
 
 
+
+    private fun installStandbyServiceRestartHook(loader: ClassLoader, context: Context) {
+        runCatching {
+            val activeServices = loader.loadClass("com.android.server.am.ActiveServices")
+            val methods = activeServices.declaredMethods.filter {
+                it.name == "startServiceLocked" &&
+                    it.returnType.name == "android.content.ComponentName" &&
+                    it.parameterTypes.any { type -> type.name == "android.content.Intent" }
+            }
+            if (methods.isEmpty()) error("ActiveServices.startServiceLocked not found")
+            methods.forEach { method ->
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val args = chain.args
+                        val intent = args.firstOrNull { it is Intent } as? Intent
+                        val component = intent?.component
+                        val target = component?.packageName ?: intent?.getPackage()
+                        val cfg = currentFeatureConfig(context)
+                        val userId = args.filterIsInstance<Int>().lastOrNull() ?: 0
+                        val foregroundRequired = args.filterIsInstance<Boolean>().any { it }
+                        val key = if (target.isNullOrBlank()) "" else "$userId:$target"
+                        if (cfg.standbyBlockServiceRestart && !foregroundRequired &&
+                            key in standbyBlockedPackages
+                        ) {
+                            log(Log.INFO, "Blocked background service restart: $key")
+                            null
+                        } else {
+                            chain.proceed()
+                        }
+                    }
+            }
+            log(Log.INFO, "Smart-standby service restart hooks installed: ${methods.size}")
+        }.onFailure { log(Log.WARN, "Smart-standby service restart hook unavailable: $it") }
+    }
+
     private fun installSmartStandbyHook(loader: ClassLoader, context: Context) {
         runCatching {
             val activityRecord = loader.loadClass("com.android.server.wm.ActivityRecord")
@@ -398,16 +438,18 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .intercept { chain ->
                         val result = chain.proceed()
                         val state = chain.args.getOrNull(0)?.toString()
-                        if (state == "STOPPED" || state == "STOPPING") {
-                            val record = chain.thisObject
-                            if (record != null) {
-                                val packageName = activityPackageName(record)
-                                val userId = readIntField(record, "mUserId") ?: 0
-                                if (!packageName.isNullOrBlank()) {
-                                    cleanupHandler.postDelayed({
-                                        runSmartStandby(context, packageName, userId, record)
-                                    }, 1_000L)
-                                }
+                        val record = chain.thisObject
+                        if (record != null && state == "RESUMED") {
+                            val packageName = activityPackageName(record)
+                            val userId = readIntField(record, "mUserId") ?: 0
+                            if (!packageName.isNullOrBlank()) standbyBlockedPackages.remove("$userId:$packageName")
+                        } else if (record != null && (state == "STOPPED" || state == "STOPPING")) {
+                            val packageName = activityPackageName(record)
+                            val userId = readIntField(record, "mUserId") ?: 0
+                            if (!packageName.isNullOrBlank()) {
+                                cleanupHandler.postDelayed({
+                                    runSmartStandby(context, packageName, userId, record)
+                                }, 1_000L)
                             }
                         }
                         result
@@ -449,6 +491,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             ) return
 
             if (cfg.standbyStopServices) {
+                standbyBlockedPackages.add("$userId:$packageName")
                 @Suppress("DEPRECATION")
                 activityManager.getRunningServices(1000).orEmpty()
                     .filter { it.service.packageName == packageName && !it.foreground }
