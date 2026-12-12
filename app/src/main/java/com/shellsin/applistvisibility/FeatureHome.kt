@@ -174,6 +174,8 @@ internal fun ThanoxHome() {
 
 @Composable
 private fun HomeMenu(onSelect: (FeatureEntry) -> Unit) {
+    val context = LocalContext.current
+    var accelerateMessage by remember { mutableStateOf("") }
     Scaffold(
         topBar = {
             LargeTopAppBar(
@@ -198,6 +200,43 @@ private fun HomeMenu(onSelect: (FeatureEntry) -> Unit) {
                 .padding(bottom = 28.dp)
         ) {
             FeatureStatusCard(Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            Button(
+                onClick = {
+                    runCatching {
+                        val current = ThanoxFeatureConfigStore.load(context)
+                        check(current.backgroundRunningEnabled) { "请先开启后台运行总开关" }
+                        ThanoxFeatureConfigStore.save(
+                            context,
+                            current.copy(manualCleanupRequestId = maxOf(
+                                System.currentTimeMillis(),
+                                current.manualCleanupRequestId + 1L
+                            ))
+                        )
+                    }.onSuccess {
+                        accelerateMessage = "已提交一键加速清理"
+                    }.onFailure {
+                        accelerateMessage = it.message ?: "清理请求失败"
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_feature_bg_running),
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text("一键加速")
+                }
+            }
+            if (accelerateMessage.isNotBlank()) {
+                Text(
+                    accelerateMessage,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             homeFeatureGroups.forEach { group ->
                 HomeFeatureGroupView(group = group, onSelect = onSelect)
             }
