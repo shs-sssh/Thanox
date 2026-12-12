@@ -630,6 +630,11 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         return
     }
 
+    if (entry == FeatureEntry.PERMISSIONS) {
+        PermissionOperationsScreen(config = config, onSave = ::persist, onBack = onBack)
+        return
+    }
+
     val visibleApps = apps.filter { app ->
         val matchesType = when (appFilter) {
             AppListFilter.THIRD_PARTY -> !app.system
@@ -898,6 +903,162 @@ private fun FilterDropDown(
                     expanded = false
                     onSelected(option)
                 })
+            }
+        }
+    }
+}
+
+private data class PermissionOperationGroup(
+    val operation: AppOpItem,
+    val apps: List<HomeApp>
+)
+
+@Composable
+private fun PermissionOperationsScreen(
+    config: ThanoxFeatureConfig,
+    onSave: (ThanoxFeatureConfig) -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    var groups by remember { mutableStateOf<List<PermissionOperationGroup>>(emptyList()) }
+    var selectedOperation by remember { mutableStateOf<AppOpItem?>(null) }
+    var search by remember { mutableStateOf("") }
+
+    BackHandler(enabled = selectedOperation != null) { selectedOperation = null }
+
+    LaunchedEffect(Unit) {
+        val result = runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+                .mapNotNull { info ->
+                    val app = HomeApp(
+                        info.packageName,
+                        runCatching { info.loadLabel(context.packageManager).toString() }
+                            .getOrDefault(info.packageName),
+                        (info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0,
+                        info.uid
+                    )
+                    val declared = declaredAppOps(context, info.packageName)
+                    declared.map { it to app }
+                }
+                .flatten()
+                .groupBy({ it.first.code }, { it.second })
+                .mapNotNull { (code, appsForOp) ->
+                    val op = declaredAppOps(context, appsForOp.first().packageName)
+                        .firstOrNull { it.code == code } ?: return@mapNotNull null
+                    PermissionOperationGroup(op, appsForOp.distinctBy { it.packageName }
+                        .sortedBy { it.label.lowercase() })
+                }
+                .sortedBy { it.operation.name }
+        }
+        groups = result.getOrDefault(emptyList())
+    }
+
+    val visibleGroups = groups.filter {
+        search.isBlank() || it.operation.name.contains(search, true)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(selectedOperation?.name ?: "权限管理")
+                },
+                navigationIcon = {
+                    TextButton(onClick = {
+                        if (selectedOperation != null) selectedOperation = null else onBack()
+                    }) { Text("‹") }
+                }
+            )
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            FeatureSwitchBar(
+                entry = FeatureEntry.PERMISSIONS,
+                checked = config.appOpsEnabled,
+                onCheckedChange = { onSave(config.copy(appOpsEnabled = it)) },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+            if (selectedOperation == null) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    label = { Text("搜索权限") },
+                    singleLine = true
+                )
+                LazyColumn(Modifier.weight(1f)) {
+                    items(visibleGroups, key = { it.operation.code }) { group ->
+                        Row(
+                            Modifier.fillMaxWidth().combinedClickable(
+                                onClick = { selectedOperation = group.operation },
+                                onLongClick = { selectedOperation = group.operation }
+                            ).padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(group.operation.name, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "${group.apps.size} 个应用声明此权限",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text("›", style = MaterialTheme.typography.titleLarge)
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
+                    }
+                }
+            } else {
+                val op = selectedOperation!!
+                val appOpsManager = remember { context.getSystemService(AppOpsManager::class.java) }
+                val appsForOperation = groups.firstOrNull { it.operation.code == op.code }?.apps.orEmpty()
+                LazyColumn(Modifier.weight(1f)) {
+                    items(appsForOperation, key = { it.packageName }) { app ->
+                        val configured = config.appOps[app.packageName]
+                            ?.firstOrNull { it.op == op.code }?.mode
+                        val currentMode = configured ?: runCatching {
+                            appOpsManager?.checkOpNoThrow(op.name, app.uid, app.packageName) ?: 3
+                        }.getOrDefault(3)
+                        val modeLabels = listOf(
+                            0 to "允许",
+                            4 to "仅使用期间允许",
+                            1 to "忽略",
+                            2 to "拒绝",
+                            3 to "默认"
+                        )
+                        var expanded by remember(app.packageName, op.code) { mutableStateOf(false) }
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(app.label, style = MaterialTheme.typography.bodyLarge)
+                                Text(app.packageName, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            androidx.compose.foundation.layout.Box {
+                                TextButton(onClick = { expanded = true }) {
+                                    Text(modeLabels.firstOrNull { it.first == currentMode }?.second ?: "模式 $currentMode")
+                                }
+                                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                    modeLabels.forEach { (mode, label) ->
+                                        DropdownMenuItem(
+                                            text = { Text(label) },
+                                            onClick = {
+                                                val rows = config.appOps[app.packageName].orEmpty()
+                                                    .filterNot { it.op == op.code } + AppOpRule(op.code, mode)
+                                                onSave(config.copy(appOps = config.appOps + (app.packageName to rows)))
+                                                expanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
+                    }
+                }
             }
         }
     }
