@@ -85,6 +85,9 @@ object FeaturePolicyEngine {
         if (!config.backgroundRunningEnabled || app.isSystemOrCritical || app.hasForegroundService) return false
         val key = app.packageRef.key
         if (key in config.backgroundRunningKeep || app.packageRef.packageName in config.backgroundRunningKeep) return false
+        if (key !in config.backgroundRunningCleanup &&
+            app.packageRef.packageName !in config.backgroundRunningCleanup
+        ) return false
         if (config.skipForeground && app.isForeground) return false
         if (config.skipAudioFocus && app.hasAudioFocus) return false
         if (config.skipNotifications && app.hasNotification) return false
