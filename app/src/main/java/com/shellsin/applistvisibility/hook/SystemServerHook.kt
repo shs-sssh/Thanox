@@ -9,6 +9,7 @@ import android.app.ActivityManager
 import android.app.NotificationManager
 import android.media.AudioManager
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Binder
 import android.os.Handler
