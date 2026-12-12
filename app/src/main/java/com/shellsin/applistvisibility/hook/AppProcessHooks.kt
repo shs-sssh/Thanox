@@ -222,7 +222,7 @@ internal class AppProcessHooks(
                             val key = when (base) {
                                 "imei" -> "imei_${slot.coerceIn(0, 2)}"
                                 "meid" -> "meid_${slot.coerceIn(0, 2)}"
-                                "network_operator" -> if (method.parameterTypes.isEmpty()) "sim_operator" else "network_operator"
+                                "network_operator" -> "network_operator"
                                 else -> base
                             }
                             identity(key, original) ?: original
