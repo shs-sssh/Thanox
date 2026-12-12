@@ -65,8 +65,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal data class HomeApp(
     val packageName: String,
@@ -927,29 +929,31 @@ private fun PermissionOperationsScreen(
     BackHandler(enabled = selectedOperation != null) { selectedOperation = null }
 
     LaunchedEffect(Unit) {
-        val result = runCatching {
-            @Suppress("DEPRECATION")
-            context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-                .mapNotNull { info ->
-                    val app = HomeApp(
-                        info.packageName,
-                        runCatching { info.loadLabel(context.packageManager).toString() }
-                            .getOrDefault(info.packageName),
-                        (info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0,
-                        info.uid
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val byCode = linkedMapOf<Int, Pair<AppOpItem, MutableList<HomeApp>>>()
+                @Suppress("DEPRECATION")
+                context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+                    .forEach { info ->
+                        val app = HomeApp(
+                            info.packageName,
+                            runCatching { info.loadLabel(context.packageManager).toString() }
+                                .getOrDefault(info.packageName),
+                            (info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0,
+                            info.uid
+                        )
+                        declaredAppOps(context, info.packageName).forEach { operation ->
+                            byCode.getOrPut(operation.code) { operation to mutableListOf() }
+                                .second.add(app)
+                        }
+                    }
+                byCode.values.map { (operation, appList) ->
+                    PermissionOperationGroup(
+                        operation,
+                        appList.distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
                     )
-                    val declared = declaredAppOps(context, info.packageName)
-                    declared.map { it to app }
-                }
-                .flatten()
-                .groupBy({ it.first.code }, { it.second })
-                .mapNotNull { (code, appsForOp) ->
-                    val op = declaredAppOps(context, appsForOp.first().packageName)
-                        .firstOrNull { it.code == code } ?: return@mapNotNull null
-                    PermissionOperationGroup(op, appsForOp.distinctBy { it.packageName }
-                        .sortedBy { it.label.lowercase() })
-                }
-                .sortedBy { it.operation.name }
+                }.sortedBy { it.operation.name }
+            }
         }
         groups = result.getOrDefault(emptyList())
     }
