@@ -114,9 +114,9 @@ internal object ThanoxFrameworkCompat {
         if (!bindersReady) return@runCatching false
 
         val amInternalType = loader.loadClass("android.app.ActivityManagerInternal")
-        val amInternal = localService(loader, amInternalType) ?: return@runCatching true
+        val amInternal = localService(loader, amInternalType) ?: return@runCatching false
         val readyMethod = findNoArgMethod(amInternal.javaClass, "isSystemReady")
-            ?: return@runCatching true
+            ?: return@runCatching false
         readyMethod.isAccessible = true
         readyMethod.invoke(amInternal) == true
     }.getOrDefault(false)
