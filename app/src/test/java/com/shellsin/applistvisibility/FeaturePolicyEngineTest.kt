@@ -56,7 +56,10 @@ class FeaturePolicyEngineTest {
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(targetHasAccessibilityService = true)))
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(isDefaultIme = true)))
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(isDefaultSmsApp = true)))
-        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(callerPackages = setOf("trusted.caller"))))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(
+            config.copy(backgroundStartAllowed = setOf("trusted.caller")),
+            base.copy(callerPackages = setOf("trusted.caller"))
+        ))
     }
 
     @Test fun backgroundStartRulesSupportAllowDenyWildcardsAndShell() {
