@@ -60,22 +60,28 @@ internal class SystemServerHook(private val module: XposedModule) {
         if (installed) return
         val context = getSystemContext() ?: error("system context is not ready")
         systemApps = loadSystemApps(context)
-        installPackageVisibilityHook(loader, context)
-        installBackgroundStartHooks(loader, context)
-        installTaskRemovalHook(loader, context)
-        installWakeLockHook(loader, context)
-        installAppOpsHook(loader, context)
-        installShortcutHooks(loader, context)
-        installSmartStandbyHook(loader, context)
-        installStandbyServiceRestartHook(loader, context)
-        installArchivedPackageHook(loader, context)
-        installPlatformCompatHook(loader, context)
-        registerConfigObserver(context)
-        registerFeatureConfigObserver(context)
-        registerBackgroundCleanupReceiver(context)
+        val installers = listOf<Pair<String, () -> Unit>>(
+            "app-list visibility" to { installPackageVisibilityHook(loader, context) },
+            "background start" to { installBackgroundStartHooks(loader, context) },
+            "task removal" to { installTaskRemovalHook(loader, context) },
+            "wake lock" to { installWakeLockHook(loader, context) },
+            "AppOps" to { installAppOpsHook(loader, context) },
+            "dynamic shortcuts" to { installShortcutHooks(loader, context) },
+            "smart standby" to { installSmartStandbyHook(loader, context) },
+            "standby service restart" to { installStandbyServiceRestartHook(loader, context) },
+            "archived packages" to { installArchivedPackageHook(loader, context) },
+            "platform compatibility" to { installPlatformCompatHook(loader, context) },
+            "visibility config observer" to { registerConfigObserver(context) },
+            "feature config observer" to { registerFeatureConfigObserver(context) },
+            "screen-off cleanup receiver" to { registerBackgroundCleanupReceiver(context) }
+        )
+        installers.forEach { (name, installFeature) ->
+            runCatching { installFeature() }
+                .onFailure { log(Log.ERROR, "Unable to install $name hooks: $it") }
+        }
         installed = true
         reportHookStatus(context, true)
-        log(Log.INFO, "System-server hooks installed")
+        log(Log.INFO, "System-server hook installation pass completed")
     }
 
     private fun getSystemContext(): Context? = runCatching {
