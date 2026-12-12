@@ -212,6 +212,30 @@ internal class AppProcessHooks(
         }.onFailure { log(Log.WARN, "Telephony identity hooks unavailable: $it") }
 
         runCatching {
+            val systemProperties = loader.loadClass("android.os.SystemProperties")
+            systemProperties.declaredMethods.filter { method ->
+                method.name == "get" && method.returnType == String::class.java &&
+                    method.parameterTypes.firstOrNull() == String::class.java
+            }.forEach { method ->
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val key = chain.args.firstOrNull() as? String
+                        val original = chain.proceed() as? String
+                        val field = when (key) {
+                            "gsm.sim.operator.iso-country" -> "sim_country_iso"
+                            "gsm.operator.numeric" -> "network_operator"
+                            "gsm.operator.alpha" -> "network_operator_name"
+                            "gsm.operator.iso-country" -> "network_country_iso"
+                            else -> null
+                        }
+                        if (field == null) original else identity(field, original) ?: original
+                    }
+            }
+            log(Log.INFO, "Telephony system-property identity hooks installed for $packageName")
+        }.onFailure { log(Log.WARN, "Telephony system-property hooks unavailable: $it") }
+
+        runCatching {
             val build = loader.loadClass("android.os.Build")
             val serial = build.declaredMethods.firstOrNull { it.name == "getSerial" && it.parameterTypes.isEmpty() }
             if (serial != null) {
