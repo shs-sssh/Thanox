@@ -580,20 +580,25 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         val userId = packageUserId(key)
         return when (entry) {
             FeatureEntry.BACKGROUND_START -> base.copy(
+                backgroundStartEnabled = true,
                 backgroundStartBlocked = if (enabled) base.backgroundStartBlocked - key else base.backgroundStartBlocked + key,
                 backgroundStartAllowed = if (enabled) base.backgroundStartAllowed + key else base.backgroundStartAllowed - key
             )
             FeatureEntry.BACKGROUND_RUNNING -> base.copy(
+                backgroundRunningEnabled = true,
                 backgroundRunningCleanup = if (enabled) base.backgroundRunningCleanup - key else base.backgroundRunningCleanup + key,
                 backgroundRunningKeep = base.backgroundRunningKeep - key
             )
             FeatureEntry.TASK_CLEANUP -> base.copy(
+                taskCleanupEnabled = true,
                 taskCleanupPackages = if (enabled) base.taskCleanupPackages + key else base.taskCleanupPackages - key
             )
             FeatureEntry.PERMISSIONS -> base.copy(
+                appOpsEnabled = true,
                 appOps = if (enabled) base.appOps + (key to base.appOps[key].orEmpty()) else base.appOps - key
             )
             FeatureEntry.SMART_STANDBY -> base.copy(
+                smartStandbyEnabled = true,
                 smartStandbyPackages = if (enabled) base.smartStandbyPackages + key else base.smartStandbyPackages - key
             )
             FeatureEntry.WAKE_LOCK -> {
@@ -610,15 +615,18 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                     } else emptyList()
                     val nextRules = preserved + selected
                     base.copy(
+                        wakeLockEnabled = true,
                         wakeLockRules = if (nextRules.isEmpty()) base.wakeLockRules - key
                             else base.wakeLockRules + (key to nextRules)
                     )
                 }
             }
             FeatureEntry.SHORTCUTS -> base.copy(
+                shortcutCleanerEnabled = true,
                 shortcutPackages = if (enabled) base.shortcutPackages + key else base.shortcutPackages - key
             )
             FeatureEntry.SENSORS -> base.copy(
+                sensorOffEnabled = true,
                 sensorModes = if (enabled) base.sensorModes + (key to FeaturePolicyEngine.SensorMode.ALWAYS.value)
                     else base.sensorModes - key
             )
@@ -626,6 +634,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                 val profiles = if (base.identityProfiles.any { it.id == "default" }) base.identityProfiles
                     else base.identityProfiles + IdentityProfile("default", "默认隐匿配置", emptyMap())
                 base.copy(
+                    privacyEnabled = true,
                     identityProfiles = profiles,
                     identityProfileByPackage = if (enabled) base.identityProfileByPackage + (key to "default")
                         else base.identityProfileByPackage - key
