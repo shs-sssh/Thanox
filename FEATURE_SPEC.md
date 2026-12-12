@@ -1,6 +1,6 @@
 # Thanox Lite — Feature Parity Specification
 
-This document is the implementation checklist for the nine requested Thanox features. It is based on the public Thanox manager UI, public AIDL contracts, public framework bridge hooks, Chinese resources, and public configuration assets.
+This document is the implementation checklist for the eleven requested Thanox functions. It is based on the public Thanox manager UI, public AIDL contracts, public framework bridge hooks, Chinese resources, and public configuration assets.
 
 **Source limitation:** `Tornaco/Thanox-Internal` is a private submodule. Its repository metadata and contents return HTTP 404 under the currently connected GitHub authorization. Its server-side implementation has not been inspected. The checklist below records publicly verifiable behavior; undocumented private edge cases must be validated through observable tests.
 
@@ -234,6 +234,18 @@ This document is the implementation checklist for the nine requested Thanox feat
 - Different apps can use different profiles.
 - SIM slots 0, 1 and 2 map to the correct per-slot values.
 - Privacy records include package, requested field and time.
+
+
+## 10. 隐藏应用列表 — App list visibility
+- Preserve the independent feature already ported in this branch: per-caller app visibility rules, whitelist/blacklist, templates, additional package entries, logs, and App Data Isolation compatibility handling.
+- The hook runs in system_server and must fail open if Android's AppsFilter signatures differ.
+- Acceptance: configured caller sees only the intended package set; unconfigured callers retain normal visibility; system/critical packages are never hidden.
+
+## 11. 查看全部应用 — All-app manager
+- Display installed user and system applications with label and package name.
+- Support search, launch, and open Android App Info.
+- This is a manager navigation page, not a privileged process-management feature.
+- Acceptance: all packages visible to the manager's package-query scope are listed; filtering and launch/App Info actions target the selected package.
 
 ## Cross-feature requirements
 
