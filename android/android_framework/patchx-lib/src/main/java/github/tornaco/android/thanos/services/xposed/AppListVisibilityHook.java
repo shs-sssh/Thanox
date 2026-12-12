@@ -315,15 +315,18 @@ final class AppListVisibilityHook {
             }
         }
 
+        RuleConfig config = CONFIG.get();
         String previous = LAST_LOGGED_CALLER.getAndSet(caller);
-        if (!caller.equals(previous)) {
+        if (config.detailLog || !caller.equals(previous)) {
             try {
+                String level = config.detailLog ? "DEBUG" : "INFO";
                 String line = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT)
-                        .format(new Date()) + " [INFO] caller=" + caller + " target=" + target + "\n";
+                        .format(new Date()) + " [" + level + "] caller=" + caller + " target=" + target + "\n";
                 String old = prefs.getString(LOG_KEY, "");
                 String joined = (old == null ? "" : old) + line;
-                if (joined.length() > MAX_LOG_CHARS) {
-                    joined = joined.substring(joined.length() - MAX_LOG_CHARS);
+                int maxChars = Math.max(64, Math.min(4096, config.maxLogSize)) * 1024;
+                if (joined.length() > maxChars) {
+                    joined = joined.substring(joined.length() - maxChars);
                 }
                 prefs.putString(LOG_KEY, joined);
             } catch (Throwable ignored) {
@@ -345,7 +348,7 @@ final class AppListVisibilityHook {
             try {
                 JSONObject root = new JSONObject(raw);
                 result.detailLog = root.optBoolean("detailLog", false);
-                result.maxLogSize = Math.max(DEFAULT_MAX_LOG_KB, Math.min(4096, root.optInt("maxLogSize", DEFAULT_MAX_LOG_KB)));
+                result.maxLogSize = Math.max(64, Math.min(4096, root.optInt("maxLogSize", DEFAULT_MAX_LOG_KB)));
                 result.forceMountData = root.optBoolean("forceMountData", true);
                 JSONObject templateObject = root.optJSONObject("templates");
                 if (templateObject != null) {
