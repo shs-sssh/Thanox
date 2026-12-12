@@ -1,11 +1,10 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
 android {
     namespace = "com.shellsin.applistvisibility"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig {
         applicationId = "com.shellsin.applistvisibility"
         minSdk = 26
@@ -18,7 +17,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
     packaging { resources { merges += "META-INF/xposed/*" } }
     buildTypes { release { isMinifyEnabled = false } }
 }
