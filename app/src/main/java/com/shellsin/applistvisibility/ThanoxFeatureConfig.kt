@@ -49,8 +49,13 @@ data class ThanoxFeatureConfig(
     val shortcutCleanerEnabled: Boolean = false,
     val shortcutPackages: Set<String> = emptySet(),
     val shortcutCommonLabels: Set<String> = emptySet(),
-    val shortcutCommonRegexes: Set<String> = emptySet(),
-    val shortcutRules: List<ShortcutRule> = emptyList(),
+    val shortcutCommonRegexes: Set<String> = setOf("卸载", "福气兑红包", "福利"),
+    val shortcutRules: List<ShortcutRule> = listOf(
+        ShortcutRule("com.tmall.wireless", setOf("一键清理加速"), emptySet()),
+        ShortcutRule("com.shizhuang.duapp", setOf("空间清理"), emptySet()),
+        ShortcutRule("com.xunmeng.pinduoduo", setOf("现金可提现", "好礼免费拿"), emptySet()),
+        ShortcutRule("me.ele", setOf("清理缓存", "桌面组件中心", "我的红包"), emptySet())
+    ),
     val sensorOffEnabled: Boolean = false,
     val sensorModes: Map<String, Int> = emptyMap(),
     val privacyEnabled: Boolean = false,
@@ -126,8 +131,10 @@ object ThanoxFeatureConfigCodec {
                 shortcutCleanerEnabled = o.optBoolean("shortcutCleanerEnabled", defaults.shortcutCleanerEnabled),
                 shortcutPackages = o.optJSONArray("shortcutPackages").strings(),
                 shortcutCommonLabels = o.optJSONArray("shortcutCommonLabels").strings(),
-                shortcutCommonRegexes = o.optJSONArray("shortcutCommonRegexes").strings(),
-                shortcutRules = shortcuts,
+                shortcutCommonRegexes = if (o.has("shortcutCommonRegexes")) {
+                    o.optJSONArray("shortcutCommonRegexes").strings()
+                } else defaults.shortcutCommonRegexes,
+                shortcutRules = if (o.has("shortcutRules")) shortcuts else defaults.shortcutRules,
                 sensorOffEnabled = o.optBoolean("sensorOffEnabled", defaults.sensorOffEnabled),
                 sensorModes = o.optJSONObject("sensorModes").intMap(),
                 privacyEnabled = o.optBoolean("privacyEnabled", defaults.privacyEnabled),
