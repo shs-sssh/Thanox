@@ -539,9 +539,9 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                 val explicitlyAllowed = key in config.backgroundStartAllowed || name in config.backgroundStartAllowed
                 explicitlyAllowed || (key !in config.backgroundStartBlocked && name !in config.backgroundStartBlocked)
             }
-            FeatureEntry.BACKGROUND_RUNNING -> key !in config.backgroundRunningCleanup &&
-                name !in config.backgroundRunningCleanup &&
-                key !in config.backgroundRunningKeep && name !in config.backgroundRunningKeep
+            FeatureEntry.BACKGROUND_RUNNING ->
+                key in config.backgroundRunningKeep || name in config.backgroundRunningKeep ||
+                    (key !in config.backgroundRunningCleanup && name !in config.backgroundRunningCleanup)
             FeatureEntry.TASK_CLEANUP -> key in config.taskCleanupPackages || name in config.taskCleanupPackages
             FeatureEntry.PERMISSIONS -> key in config.appOps || name in config.appOps
             FeatureEntry.SMART_STANDBY -> key in config.smartStandbyPackages || name in config.smartStandbyPackages
@@ -579,7 +579,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
             FeatureEntry.BACKGROUND_RUNNING -> base.copy(
                 backgroundRunningEnabled = true,
                 backgroundRunningCleanup = if (enabled) base.backgroundRunningCleanup - key else base.backgroundRunningCleanup + key,
-                backgroundRunningKeep = base.backgroundRunningKeep - key
+                backgroundRunningKeep = if (enabled) base.backgroundRunningKeep else base.backgroundRunningKeep - key
             )
             FeatureEntry.TASK_CLEANUP -> base.copy(
                 taskCleanupEnabled = true,
@@ -1277,6 +1277,9 @@ private fun FeatureGlobalSettingsScreen(
     onSave: (ThanoxFeatureConfig) -> Unit,
     onBack: () -> Unit
 ) {
+    var ruleCaller by remember(entry) { mutableStateOf("") }
+    var ruleTarget by remember(entry) { mutableStateOf("") }
+    var ruleAction by remember(entry) { mutableStateOf("DENY") }
     fun save(next: ThanoxFeatureConfig) = onSave(next)
     Scaffold(
         topBar = {
@@ -1297,7 +1300,64 @@ private fun FeatureGlobalSettingsScreen(
                     SkipOption("启用后台启动拦截", config.backgroundStartEnabled) {
                         save(config.copy(backgroundStartEnabled = it))
                     }
-                    Text("无需手动添加规则。启用后，默认拦截应用从后台启动；在应用列表中可单独允许或拦截。")
+                    Text("默认允许。应用列表可按目标应用设置拦截或显式放行；下方可建立调用应用 → 目标应用的精确规则。显式目标放行优先，其次按顺序匹配启用的调用规则，最后应用目标拦截名单。")
+                    OutlinedTextField(
+                        value = ruleCaller,
+                        onValueChange = { ruleCaller = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("调用应用包名（支持 *、THIS、SHELL、ROOT）") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = ruleTarget,
+                        onValueChange = { ruleTarget = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("目标应用包名（支持 *）") },
+                        singleLine = true
+                    )
+                    FilterDropDown(
+                        title = "规则动作：$ruleAction",
+                        options = listOf("DENY", "ALLOW"),
+                        onSelected = { ruleAction = it },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(onClick = {
+                        val caller = ruleCaller.trim()
+                        val target = ruleTarget.trim()
+                        if (caller.isBlank() || target.isBlank()) {
+                            message = "请填写调用应用和目标应用"
+                        } else {
+                            val rule = "$ruleAction $caller $target"
+                            save(config.copy(
+                                backgroundStartEnabled = true,
+                                backgroundStartRules = config.backgroundStartRules + rule,
+                                backgroundStartDisabledRules = config.backgroundStartDisabledRules - rule
+                            ))
+                            ruleCaller = ""
+                            ruleTarget = ""
+                            message = "后台启动规则已添加"
+                        }
+                    }) { Text("添加启动规则") }
+                    config.backgroundStartRules.forEach { rule ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(rule, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            Switch(
+                                checked = rule !in config.backgroundStartDisabledRules,
+                                onCheckedChange = { checked ->
+                                    save(config.copy(
+                                        backgroundStartDisabledRules = if (checked) config.backgroundStartDisabledRules - rule
+                                            else config.backgroundStartDisabledRules + rule
+                                    ))
+                                }
+                            )
+                            TextButton(onClick = {
+                                save(config.copy(
+                                    backgroundStartRules = config.backgroundStartRules - rule,
+                                    backgroundStartDisabledRules = config.backgroundStartDisabledRules - rule
+                                ))
+                            }) { Text("删除") }
+                        }
+                    }
                 }
                 FeatureEntry.BACKGROUND_RUNNING -> {
                     SkipOption("启用息屏后台清理", config.backgroundRunningEnabled) {
@@ -1374,7 +1434,11 @@ internal fun featureAppStatus(entry: FeatureEntry, app: HomeApp, config: ThanoxF
             key in config.backgroundStartAllowed -> "显式允许"
             else -> "默认允许"
         }
-        FeatureEntry.BACKGROUND_RUNNING -> if (key in config.backgroundRunningCleanup) "息屏清理" else "允许后台运行"
+        FeatureEntry.BACKGROUND_RUNNING -> when {
+            key in config.backgroundRunningKeep -> "后台保留"
+            key in config.backgroundRunningCleanup -> "息屏清理"
+            else -> "允许后台运行"
+        }
         FeatureEntry.TASK_CLEANUP -> if (key in config.taskCleanupPackages) "移除任务后清理" else "未加入清理名单"
         FeatureEntry.PERMISSIONS -> "${config.appOps[key]?.size ?: 0} 条权限策略"
         FeatureEntry.SMART_STANDBY -> if (key in config.smartStandbyPackages) "已加入乖巧模式" else "未启用"
@@ -1584,8 +1648,9 @@ private fun AppFeatureDetailScreen(
                     }
                 }
                 FeatureEntry.BACKGROUND_RUNNING -> {
-                    val allowed = app.key !in config.backgroundRunningCleanup &&
-                        app.key !in config.backgroundRunningKeep
+                    val allowed = app.key in config.backgroundRunningKeep ||
+                        app.key !in config.backgroundRunningCleanup
+                    val kept = app.key in config.backgroundRunningKeep
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("允许后台运行", Modifier.weight(1f))
                         Switch(allowed, onCheckedChange = { keepAllowed ->
@@ -1596,11 +1661,24 @@ private fun AppFeatureDetailScreen(
                                 } else {
                                     config.backgroundRunningCleanup + app.key
                                 },
-                                backgroundRunningKeep = config.backgroundRunningKeep - app.key
+                                backgroundRunningKeep = if (keepAllowed) config.backgroundRunningKeep
+                                    else config.backgroundRunningKeep - app.key
                             ))
                         })
                     }
-                    Text("默认允许应用在后台运行。关闭后，该应用会在息屏延迟结束或一键加速时按清理规则处理。")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("加入后台保留名单", Modifier.weight(1f))
+                        Switch(kept, onCheckedChange = { keep ->
+                            update(config.copy(
+                                backgroundRunningEnabled = true,
+                                backgroundRunningKeep = if (keep) config.backgroundRunningKeep + app.key
+                                    else config.backgroundRunningKeep - app.key,
+                                backgroundRunningCleanup = if (keep) config.backgroundRunningCleanup - app.key
+                                    else config.backgroundRunningCleanup
+                            ))
+                        })
+                    }
+                    Text("默认允许后台运行。加入保留名单会跳过息屏清理和一键清理；加入清理名单的应用会在息屏延迟结束后，按全局跳过条件处理。")
                 }
                 FeatureEntry.TASK_CLEANUP -> {
                     val selected = app.key in config.taskCleanupPackages
