@@ -30,6 +30,22 @@ class ConfigProvider : ContentProvider() {
             "getWakeLockSnapshot" -> Bundle().apply {
                 putString("json", prefs.getString("wake_lock_snapshot", "[]"))
             }
+            "getIdentitySnapshot" -> Bundle().apply {
+                putString("json", prefs.getString("identity_snapshot", "{}"))
+            }
+            "setIdentitySnapshot" -> Bundle().apply {
+                if (Binder.getCallingUid() != 1000) {
+                    putString("error", "system_server_only")
+                } else {
+                    val json = extras?.getString("json")
+                    if (json.isNullOrBlank()) {
+                        putString("error", "empty_snapshot")
+                    } else {
+                        prefs.edit().putString("identity_snapshot", json).commit()
+                        putBoolean("ok", true)
+                    }
+                }
+            }
             "setWakeLockSnapshot" -> Bundle().apply {
                 if (Binder.getCallingUid() != 1000) {
                     putString("error", "system_server_only")
