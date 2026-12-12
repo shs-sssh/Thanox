@@ -74,13 +74,18 @@ class FeaturePolicyEngineTest {
         ))
     }
 
-    @Test fun screenOffCleanupHonorsKeepAndSkipConditions() {
-        val config = ThanoxFeatureConfig(backgroundRunningEnabled = true, backgroundRunningKeep = setOf(app.key))
-        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(config, FeaturePolicyEngine.CleanupContext(app)))
-        val notKept = config.copy(backgroundRunningKeep = emptySet())
-        assertTrue(FeaturePolicyEngine.shouldRunScreenOffCleanup(notKept, FeaturePolicyEngine.CleanupContext(app)))
-        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(notKept, FeaturePolicyEngine.CleanupContext(app, hasAudioFocus = true)))
-        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(notKept, FeaturePolicyEngine.CleanupContext(app, hasVpn = true)))
+    @Test fun screenOffCleanupIsOptInAndHonorsKeepAndSkipConditions() {
+        val default = ThanoxFeatureConfig(backgroundRunningEnabled = true)
+        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(default, FeaturePolicyEngine.CleanupContext(app)))
+
+        val selected = default.copy(backgroundRunningCleanup = setOf(app.key))
+        assertTrue(FeaturePolicyEngine.shouldRunScreenOffCleanup(selected, FeaturePolicyEngine.CleanupContext(app)))
+        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(
+            selected.copy(backgroundRunningKeep = setOf(app.key)),
+            FeaturePolicyEngine.CleanupContext(app)
+        ))
+        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(selected, FeaturePolicyEngine.CleanupContext(app, hasAudioFocus = true)))
+        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(selected, FeaturePolicyEngine.CleanupContext(app, hasVpn = true)))
     }
 
     @Test fun taskRemovalRequiresPackageRuleAndHonorsVpnSkip() {
@@ -164,6 +169,7 @@ class FeaturePolicyEngineTest {
 
     @Test fun configCodecRoundTripsFeatureRules() {
         val original = ThanoxFeatureConfig(
+            backgroundRunningCleanup = setOf(app.key),
             backgroundStartEnabled = true,
             backgroundStartBlocked = setOf(app.key),
             backgroundStartRules = listOf("ALLOW com.android.shell example.app", "DENY * example.app"),
@@ -174,6 +180,7 @@ class FeaturePolicyEngineTest {
         )
         val decoded = ThanoxFeatureConfigCodec.decode(ThanoxFeatureConfigCodec.encode(original))
         assertTrue(decoded.backgroundStartEnabled)
+        assertEquals(original.backgroundRunningCleanup, decoded.backgroundRunningCleanup)
         assertEquals(original.backgroundStartBlocked, decoded.backgroundStartBlocked)
         assertEquals(original.backgroundStartRules, decoded.backgroundStartRules)
         assertEquals(original.manualCleanupRequestId, decoded.manualCleanupRequestId)
