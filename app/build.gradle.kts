@@ -47,6 +47,12 @@ android {
         }
     }
 
+    lint {
+        // Thanox runs these reflective LocalServices hooks inside system_server via LSPosed.
+        // Android 17's app-targeted BlockedPrivateApi lint rule misclassifies this injected context.
+        disable += "BlockedPrivateApi"
+    }
+
     buildFeatures { compose = true }
 
     compileOptions {
