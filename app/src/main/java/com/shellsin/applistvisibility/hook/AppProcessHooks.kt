@@ -151,8 +151,10 @@ internal class AppProcessHooks(
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept { chain ->
                     val elapsed = SystemClock.elapsedRealtime() - processStart
-                    if (FeaturePolicyEngine.shouldBlockSensor(config, packageName, elapsed)) false
-                    else chain.proceed()
+                    if (FeaturePolicyEngine.shouldBlockSensor(
+                            config, packageName, Process.myUid() / 100_000, elapsed
+                        )
+                    ) false else chain.proceed()
                 }
         }.onFailure { log(Log.WARN, "Unable to hook sensor method ${method.name}: $it") }
     }
