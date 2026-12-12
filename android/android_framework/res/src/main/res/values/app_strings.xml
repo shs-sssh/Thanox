@@ -1029,6 +1029,9 @@ Compatibility notice: If the default permission management function is not compa
     <string name="wakelock_view_held_only">Held only</string>
     <string name="wakelock_count">%s wakelocks</string>
 
+    <string name="feature_title_app_list_visibility">App List Visibility</string>
+    <string name="feature_summary_app_list_visibility">Hide selected apps from package visibility queries</string>
+
     <string name="feature_title_app_lock">App Lock</string>
     <string name="feature_summary_app_lock">Show lock interface before app launch</string>
 
