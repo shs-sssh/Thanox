@@ -147,9 +147,20 @@ object FeaturePolicyEngine {
             appRule.labelRegexes.any { pattern -> safeRegex(pattern, text) }
     }
 
-    fun shouldBlockSensor(config: ThanoxFeatureConfig, packageName: String, elapsedSinceStartMs: Long): Boolean {
+    fun shouldBlockSensor(config: ThanoxFeatureConfig, packageName: String, elapsedSinceStartMs: Long): Boolean =
+        shouldBlockSensor(config, packageName, 0, elapsedSinceStartMs)
+
+    fun shouldBlockSensor(
+        config: ThanoxFeatureConfig,
+        packageName: String,
+        userId: Int,
+        elapsedSinceStartMs: Long
+    ): Boolean {
         if (!config.sensorOffEnabled) return false
-        return when (config.sensorModes[packageName] ?: SensorMode.DEFAULT.value) {
+        val mode = config.sensorModes["$userId:$packageName"]
+            ?: config.sensorModes[packageName]
+            ?: SensorMode.DEFAULT.value
+        return when (mode) {
             SensorMode.ON_START.value -> elapsedSinceStartMs in 0 until 6_000
             SensorMode.ALWAYS.value -> true
             else -> false
