@@ -132,6 +132,9 @@ internal class SystemServerHook(private val module: XposedModule) {
         if (installed) return
         val context = getSystemContext() ?: error("system context is not ready")
         systemApps = loadSystemApps(context)
+        // Load snapshots before hooks are installed; hook callbacks use memory only.
+        reloadConfig(context)
+        reloadFeatureConfig(context)
         val installers = listOf<Pair<String, () -> Unit>>(
             "app-list visibility" to { installPackageVisibilityHook(loader, context) },
             "background start" to { installBackgroundStartHooks(loader, context) },
@@ -2238,10 +2241,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
     }
 
-    private fun currentFeatureConfig(context: Context): ThanoxFeatureConfig {
-        if (!featureConfigLoaded) reloadFeatureConfig(context)
-        return featureConfig.get()
-    }
+    private fun currentFeatureConfig(context: Context): ThanoxFeatureConfig = featureConfig.get()
 
     private fun reloadFeatureConfig(context: Context) {
         runCatching {
@@ -2276,10 +2276,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
     }
 
-    private fun currentConfig(context: Context): VisibilityConfig {
-        if (!configLoaded) reloadConfig(context)
-        return config.get()
-    }
+    private fun currentConfig(context: Context): VisibilityConfig = config.get()
 
     private fun reloadConfig(context: Context) {
         runCatching {
@@ -2304,21 +2301,13 @@ internal class SystemServerHook(private val module: XposedModule) {
     }
 
     private fun onFiltered(context: Context, caller: String, target: String, detailed: Boolean) {
+        // Never call the config provider from PackageManager/AppOps hook callbacks:
+        // provider access re-enters those services and can recurse indefinitely.
         val count = filterCount.incrementAndGet()
-        if (count % 100 == 0) {
-            runCatching {
-                val extras = android.os.Bundle().apply { putInt("count", count) }
-                context.contentResolver.call(ConfigStore.CONFIG_URI, "setFilterCount", null, extras)
-            }
-        }
         val previous = lastLoggedCaller.getAndSet(caller)
-        if (detailed || previous != caller) {
-            val level = if (detailed) "DEBUG" else "INFO"
-            val line = "${System.currentTimeMillis()} [$level] caller=$caller target=$target\n"
-            runCatching {
-                val extras = android.os.Bundle().apply { putString("line", line) }
-                context.contentResolver.call(ConfigStore.CONFIG_URI, "appendLog", null, extras)
-            }
+        if (count % 100 == 0 || detailed || previous != caller) {
+            log(if (detailed) Log.DEBUG else Log.INFO,
+                "Filtered app visibility: caller=$caller target=$target count=$count")
         }
     }
 
