@@ -129,7 +129,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         else -> false
     }
     val privacyProfile = config.identityProfiles.firstOrNull { it.id == "default" }
-    var identityValues by remember(privacyProfile) { mutableStateOf(privacyProfile?.values ?: emptyMap()) }
+    var identityValues by remember(privacyProfile) { mutableStateOf(privacyProfile?.values ?: emptyMap()) }\n    var wakeLockPackage by remember { mutableStateOf("") }\n    var wakeLockTag by remember { mutableStateOf("") }\n    var wakeLockFlags by remember { mutableStateOf("1") }
 
     val selectedPackages = when (entry) {
         FeatureEntry.BACKGROUND_START -> config.backgroundStartBlocked + config.backgroundStartAllowed
@@ -264,7 +264,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                             Text(app.label)
                             Text(app.packageName, style = MaterialTheme.typography.bodySmall)
                         }
-                        if (entry == FeatureEntry.SENSORS && app.packageName in selectedPackages) {
+                        if (entry == FeatureEntry.WAKE_LOCK && app.packageName in selectedPackages) {\n                            TextButton(onClick = { wakeLockPackage = app.packageName }) { Text("配置锁") }\n                        }\n                        if (entry == FeatureEntry.SENSORS && app.packageName in selectedPackages) {
                             val mode = config.sensorModes[app.packageName] ?: FeaturePolicyEngine.SensorMode.ALWAYS.value
                             TextButton(onClick = {
                                 val next = if (mode == FeaturePolicyEngine.SensorMode.ALWAYS.value) FeaturePolicyEngine.SensorMode.ON_START.value else FeaturePolicyEngine.SensorMode.ALWAYS.value
