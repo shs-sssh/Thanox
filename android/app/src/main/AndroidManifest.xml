@@ -70,6 +70,11 @@
             android:exported="false"
             android:label="@string/activity_title_process_manage" />
         <activity
+            android:name="now.fortuitous.thanos.privacy.AppListVisibilityActivity"
+            android:exported="false"
+            android:label="@string/feature_title_app_list_visibility" />
+
+        <activity
             android:name="now.fortuitous.thanos.privacy.CheatFieldSettingsActivity"
             android:exported="false" />
         <activity
