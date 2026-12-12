@@ -532,7 +532,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             val activityManager = context.getSystemService(ActivityManager::class.java)
                 ?: error("ActivityManager unavailable")
             val uid = packageUidForUser(context, packageName, userId) ?: return
-            if (uid < 10_000 || packageName in systemApps) return
+            if (isSystemOrCritical(context, uid, packageName)) return
             val process = activityManager.runningAppProcesses.orEmpty().firstOrNull { it.uid == uid }
             if (cfg.standbyBypassVisibleWindows &&
                 process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE } == true
@@ -978,7 +978,8 @@ internal class SystemServerHook(private val module: XposedModule) {
     private fun isSystemOrCritical(context: Context, uid: Int, packageName: String): Boolean {
         if (uid < 10_000 || packageName in systemApps) return true
         return runCatching {
-            context.packageManager.getPackagesForUid(uid).orEmpty().any { it in systemApps }
+            val packages = context.packageManager.getPackagesForUid(uid) ?: return@runCatching true
+            packages.any { it in systemApps }
         }.getOrDefault(true)
     }
 
