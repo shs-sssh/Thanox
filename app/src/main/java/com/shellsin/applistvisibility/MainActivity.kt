@@ -170,13 +170,26 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                             modifier = Modifier.fillMaxWidth(), label = { Text("模板名称") },
                             singleLine = true
                         )
+                        Text(
+                            "先输入模板名称，再点新建。创建后会直接进入模板编辑：勾选要隐藏或允许的应用，返回后即可在应用规则中绑定该模板。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Button(onClick = {
                             val name = templateName.trim()
-                            if (name.isNotEmpty() && name !in config.templates) {
-                                save(config.copy(templates = config.templates + (name to VisibilityTemplate())))
-                                templateName = ""
+                            when {
+                                name.isEmpty() -> message = "请先填写模板名称"
+                                name in config.templates -> message = "模板名称已存在，请换一个名称"
+                                else -> {
+                                    val next = config.copy(templates = config.templates + (name to VisibilityTemplate()))
+                                    save(next)
+                                    templateName = ""
+                                    search = ""
+                                    selectedTemplate = name
+                                    message = "模板已创建，请在下方选择应用并设置白名单/黑名单"
+                                }
                             }
-                        }) { Text("新建模板") }
+                        }) { Text("新建并配置模板") }
                         LazyColumn {
                             items(config.templates.keys.toList()) { name ->
                                 val template = config.templates[name] ?: VisibilityTemplate()
