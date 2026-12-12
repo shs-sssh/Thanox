@@ -43,6 +43,16 @@ internal class SystemServerHook(private val module: XposedModule) {
     @Volatile private var configLoaded = false
     private val cleanupHandler = Handler(Looper.getMainLooper())
     @Volatile private var cleanupRunnable: Runnable? = null
+    @Volatile private var lastHookHealthy = false
+    @Volatile private var lastHookStatusMessage = "等待 system_server Hook 安装检查"
+    private val hookStatusHeartbeat = object : Runnable {
+        override fun run() {
+            getSystemContext()?.let {
+                reportHookStatus(it, lastHookHealthy, lastHookStatusMessage)
+            }
+            cleanupHandler.postDelayed(this, 60_000L)
+        }
+    }
     @Volatile private var featureConfigLoaded = false
     private var systemApps: Set<String> = emptySet()
 
@@ -75,13 +85,27 @@ internal class SystemServerHook(private val module: XposedModule) {
             "feature config observer" to { registerFeatureConfigObserver(context) },
             "screen-off cleanup receiver" to { registerBackgroundCleanupReceiver(context) }
         )
+        val failedInstallers = mutableListOf<String>()
         installers.forEach { (name, installFeature) ->
             runCatching { installFeature() }
-                .onFailure { log(Log.ERROR, "Unable to install $name hooks: $it") }
+                .onFailure {
+                    failedInstallers += name
+                    log(Log.ERROR, "Unable to install $name hooks: $it")
+                }
         }
         installed = true
-        reportHookStatus(context, true)
-        log(Log.INFO, "System-server hook installation pass completed")
+        val healthy = failedInstallers.isEmpty()
+        val statusMessage = if (healthy) {
+            "system_server Hook 安装检查完成"
+        } else {
+            "以下 Hook 安装失败：${failedInstallers.joinToString("、")}"
+        }
+        lastHookHealthy = healthy
+        lastHookStatusMessage = statusMessage
+        reportHookStatus(context, healthy, statusMessage)
+        cleanupHandler.removeCallbacks(hookStatusHeartbeat)
+        cleanupHandler.postDelayed(hookStatusHeartbeat, 60_000L)
+        log(if (healthy) Log.INFO else Log.ERROR, statusMessage)
     }
 
     private fun getSystemContext(): Context? = runCatching {
@@ -623,7 +647,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                             FeaturePolicyEngine.appOpMode(
                                 currentFeatureConfig(context),
                                 PackageUser(pkg, userIdFromUid(uid)),
-                                op
+                                canonicalAppOp(op)
                             )
                         } else null
                         if (mode != null) mode else chain.proceed()
@@ -806,6 +830,13 @@ internal class SystemServerHook(private val module: XposedModule) {
         method.invoke(service, packageName, userId, "Thanox task removal")
     }
 
+    private fun canonicalAppOp(op: Int): Int = runCatching {
+        val type = Class.forName("android.app.AppOpsManager")
+        val method = type.getDeclaredMethod("opToSwitch", Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+        (method.invoke(null, op) as Number).toInt()
+    }.getOrDefault(op)
+
     private fun userIdFromUid(uid: Int): Int = uid / 100_000
 
     private fun defaultValue(type: Class<*>): Any? = when (type) {
@@ -921,7 +952,10 @@ internal class SystemServerHook(private val module: XposedModule) {
             }
             context.contentResolver.registerContentObserver(ConfigStore.CONFIG_URI, false, observer)
             reloadFeatureConfig(context)
-        }.onFailure { log(Log.WARN, "Unable to observe feature config: $it") }
+        }.onFailure {
+            log(Log.WARN, "Unable to observe feature config: $it")
+            throw it
+        }
     }
 
     private fun currentFeatureConfig(context: Context): ThanoxFeatureConfig {
@@ -948,6 +982,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             reloadConfig(context)
         }.onFailure {
             log(Log.WARN, "Unable to register config observer: $it")
+            throw it
         }
     }
 
@@ -966,9 +1001,12 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
     }
 
-    private fun reportHookStatus(context: Context, active: Boolean) {
+    private fun reportHookStatus(context: Context, active: Boolean, message: String) {
         runCatching {
-            val extras = android.os.Bundle().apply { putBoolean("active", active) }
+            val extras = android.os.Bundle().apply {
+                putBoolean("active", active)
+                putString("message", message)
+            }
             context.contentResolver.call(ConfigStore.CONFIG_URI, "setHookStatus", null, extras)
         }.onFailure {
             log(Log.WARN, "Unable to report hook status: $it")

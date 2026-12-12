@@ -37,7 +37,11 @@ class ConfigProvider : ContentProvider() {
                 }
             }
             "setHookStatus" -> Bundle().apply {
-                prefs.edit().putBoolean("hook_active", extras?.getBoolean("active", false) ?: false).commit()
+                prefs.edit()
+                    .putBoolean("hook_active", extras?.getBoolean("active", false) ?: false)
+                    .putString("hook_status_message", extras?.getString("message").orEmpty())
+                    .putLong("hook_status_time", System.currentTimeMillis())
+                    .commit()
                 putBoolean("ok", true)
             }
             "setFilterCount" -> Bundle().apply {

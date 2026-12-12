@@ -34,3 +34,15 @@ Requires JDK 21 and Android SDK 36.
 ```
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`.
+
+
+## Safety and interface corrections
+
+- The manager displays the LSPosed service connection and a system_server hook heartbeat. A status older than two minutes is displayed as stale rather than being treated as healthy.
+- App selectors default to third-party apps and provide separate system-app and all-app tabs.
+- Background-start policy is allow-by-default: only packages explicitly placed on the block list are blocked.
+- Each feature has a per-app settings page. AppOps entries are derived from manifest-declared permissions and mapped to canonical switch operations.
+- Force App Data Isolation (compatibility change 143937733) is disabled by default. Legacy version-1 configurations are migrated with this override disabled; explicitly enabling it requires confirmation in the UI.
+- Smart-standby service unbinding remains opt-in and is marked as potentially disruptive.
+
+Build success is not a substitute for device testing. In particular, test AppOps mode changes, application-scope approvals, and background cleanup on the target Android build before enabling them globally.

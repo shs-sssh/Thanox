@@ -57,7 +57,8 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     var page by remember { mutableStateOf(Page.APPS) }
     val apps = remember { mutableStateListOf<InstalledApp>() }
     var search by remember { mutableStateOf("") }
-    var showSystem by remember { mutableStateOf(false) }
+    var appFilter by remember { mutableStateOf(AppListFilter.THIRD_PARTY) }
+    var showIsolationWarning by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<InstalledApp?>(null) }
     var message by remember { mutableStateOf("") }
     var templateName by remember { mutableStateOf("") }
@@ -81,7 +82,7 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                 InstalledApp(
                     it.packageName,
                     runCatching { it.loadLabel(context.packageManager).toString() }.getOrDefault(it.packageName),
-                    it.flags and ApplicationInfo.FLAG_SYSTEM != 0
+                    (it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
                 )
             }.distinctBy { it.packageName }.sortedBy { it.label.lowercase() })
         }.onFailure { message = "读取应用列表失败：${it.message}" }
@@ -96,7 +97,8 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                 if (onBack != null) TextButton(onClick = onBack) { Text("返回") }
                 Text("隐藏应用列表", style = MaterialTheme.typography.headlineSmall)
             }
-            Text(if (ConfigStore.isHookActive(context)) "Hook：已加载" else "Hook：尚未报告加载状态")
+            Text(if (ConfigStore.isHookActive(context)) "system_server Hook：运行中（心跳正常）" else "system_server Hook：未运行或状态已过期")
+            Text(ConfigStore.hookStatusMessage(context), style = MaterialTheme.typography.bodySmall)
             Text("累计过滤：${ConfigStore.filterCount(context)} 次", style = MaterialTheme.typography.bodySmall)
 
             TabRow(selectedTabIndex = page.ordinal) {
@@ -112,14 +114,26 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                         modifier = Modifier.fillMaxWidth(), label = { Text("搜索名称或包名") },
                         singleLine = true
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = showSystem, onCheckedChange = { showSystem = it })
-                        Text("显示系统应用")
-                    }
+                    AppTypeTabs(
+
+                        selected = appFilter,
+
+                        thirdPartyCount = apps.count { !it.isSystem },
+
+                        systemCount = apps.count { it.isSystem },
+
+                        allCount = apps.size,
+
+                        onSelected = { appFilter = it }
+
+                    )
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(apps.filter {
-                            (showSystem || !it.isSystem) &&
-                                (it.label.contains(search, true) || it.packageName.contains(search, true))
+                            (when (appFilter) {
+                                AppListFilter.THIRD_PARTY -> !it.isSystem
+                                AppListFilter.SYSTEM -> it.isSystem
+                                AppListFilter.ALL -> true
+                            }) && (it.label.contains(search, true) || it.packageName.contains(search, true))
                         }, key = { it.packageName }) { app ->
                             val rule = config.scope[app.packageName]
                             Card(
@@ -200,15 +214,27 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                                 modifier = Modifier.fillMaxWidth(), label = { Text("搜索应用名称或包名") },
                                 singleLine = true
                             )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = showSystem, onCheckedChange = { showSystem = it })
-                                Text("显示系统应用")
-                            }
+                            AppTypeTabs(
+
+                                selected = appFilter,
+
+                                thirdPartyCount = apps.count { !it.isSystem },
+
+                                systemCount = apps.count { it.isSystem },
+
+                                allCount = apps.size,
+
+                                onSelected = { appFilter = it }
+
+                            )
                             Text("已选 ${template.appList.size} 个应用", style = MaterialTheme.typography.bodySmall)
                             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 items(apps.filter {
-                                    (showSystem || !it.isSystem) &&
-                                        (it.label.contains(search, true) || it.packageName.contains(search, true))
+                                    (when (appFilter) {
+                                AppListFilter.THIRD_PARTY -> !it.isSystem
+                                AppListFilter.SYSTEM -> it.isSystem
+                                AppListFilter.ALL -> true
+                            }) && (it.label.contains(search, true) || it.packageName.contains(search, true))
                                 }, key = { it.packageName }) { app ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -260,16 +286,43 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                             Text("强制启用 App Data Isolation")
                             Text("兼容性变更 143937733", style = MaterialTheme.typography.bodySmall)
                         }
-                        Switch(checked = config.forceMountData, onCheckedChange = {
-                            save(config.copy(forceMountData = it))
+                        Switch(checked = config.forceMountData, onCheckedChange = { enabled ->
+                            if (enabled) showIsolationWarning = true
+                            else save(config.copy(forceMountData = false))
                         })
                     }
+                    Text(
+                        "强制启用 App Data Isolation 会覆盖 Android 兼容性变更 143937733 的原始判断，可能影响系统或应用兼容性。默认关闭。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                     Text("日志上限：${config.maxLogSize} KB")
                     Text("配置保存在设备保护存储中。")
                 }
             }
             if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         }
+    }
+
+    if (showIsolationWarning) {
+        AlertDialog(
+            onDismissRequest = { showIsolationWarning = false },
+            title = { Text("高风险兼容性设置") },
+            text = {
+                Text(
+                    "强制启用 App Data Isolation 会覆盖 Android 对兼容性变更 143937733 的原始判断。部分系统版本或应用可能因此无法正常访问数据。默认应保持关闭；只有确认设备和目标应用需要时才启用。"
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    save(config.copy(forceMountData = true))
+                    showIsolationWarning = false
+                }) { Text("仍然启用") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showIsolationWarning = false }) { Text("保持关闭") }
+            }
+        )
     }
 
     selected?.let { app ->

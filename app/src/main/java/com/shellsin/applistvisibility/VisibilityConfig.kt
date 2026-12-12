@@ -18,7 +18,7 @@ data class AppRule(
 data class VisibilityConfig(
     val detailLog: Boolean = false,
     val maxLogSize: Int = 256,
-    val forceMountData: Boolean = true,
+    val forceMountData: Boolean = false,
     val templates: Map<String, VisibilityTemplate> = emptyMap(),
     val scope: Map<String, AppRule> = emptyMap()
 )
@@ -53,7 +53,8 @@ object VisibilityConfigCodec {
             VisibilityConfig(
                 detailLog = root.optBoolean("detailLog", false),
                 maxLogSize = normalizeLogSize(root.optInt("maxLogSize", 256)),
-                forceMountData = root.optBoolean("forceMountData", true),
+                forceMountData = root.optInt("configVersion", 0) >= 2 &&
+                    root.optBoolean("forceMountData", false),
                 templates = templates,
                 scope = scope
             )
@@ -62,7 +63,7 @@ object VisibilityConfigCodec {
 
     fun encode(config: VisibilityConfig): String {
         val root = JSONObject()
-            .put("configVersion", 1)
+            .put("configVersion", 2)
             .put("detailLog", config.detailLog)
             .put("maxLogSize", normalizeLogSize(config.maxLogSize))
             .put("forceMountData", config.forceMountData)

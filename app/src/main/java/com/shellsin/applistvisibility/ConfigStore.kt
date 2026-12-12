@@ -22,8 +22,15 @@ object ConfigStore {
         context.contentResolver.notifyChange(CONFIG_URI, null)
     }
 
-    fun isHookActive(context: Context): Boolean =
-        prefs(context).getBoolean("hook_active", false)
+    fun isHookActive(context: Context): Boolean {
+        val values = prefs(context)
+        val updatedAt = values.getLong("hook_status_time", 0L)
+        return values.getBoolean("hook_active", false) &&
+            updatedAt > 0L && System.currentTimeMillis() - updatedAt <= 120_000L
+    }
+
+    fun hookStatusMessage(context: Context): String =
+        prefs(context).getString("hook_status_message", "").orEmpty()
 
     fun filterCount(context: Context): Int =
         prefs(context).getInt("filter_count", 0)

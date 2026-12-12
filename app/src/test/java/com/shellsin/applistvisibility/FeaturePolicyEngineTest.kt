@@ -6,6 +6,13 @@ import org.junit.Test
 class FeaturePolicyEngineTest {
     private val app = PackageUser("example.app", 0)
 
+    @Test fun backgroundStartIsAllowedByDefault() {
+        val config = ThanoxFeatureConfig(backgroundStartEnabled = true)
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(
+            config, FeaturePolicyEngine.StartRequest(app, 10_001, "launcher")
+        ))
+    }
+
     @Test fun backgroundStartAllowOverridesBlock() {
         val config = ThanoxFeatureConfig(
             backgroundStartEnabled = true,

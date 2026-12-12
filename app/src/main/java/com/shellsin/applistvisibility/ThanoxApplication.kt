@@ -27,6 +27,8 @@ object ThanoxRemoteConfig {
     @Volatile private var service: XposedService? = null
     @Volatile private var pendingJson: String? = null
 
+    fun isConnected(): Boolean = service != null
+
     fun attach(context: Context, connected: XposedService) {
         service = connected
         val stored = context.createDeviceProtectedStorageContext()
