@@ -19,4 +19,31 @@ class VisibilityConfigTest {
         val encoded = VisibilityConfigCodec.encode(VisibilityConfig(forceMountData = true))
         assertTrue(VisibilityConfigCodec.decode(encoded).forceMountData)
     }
+
+    @Test fun blacklistTemplateHidesOnlyItsSelectedPackages() {
+        val config = VisibilityConfig(
+            templates = mapOf("blocked" to VisibilityTemplate(isWhitelist = false, appList = setOf("secret.app"))),
+            scope = mapOf("caller.app" to AppRule(applyTemplates = setOf("blocked")))
+        )
+        assertTrue(VisibilityConfigCodec.shouldHide(config, "caller.app", "secret.app", emptySet()))
+        assertFalse(VisibilityConfigCodec.shouldHide(config, "caller.app", "visible.app", emptySet()))
+    }
+
+    @Test fun whitelistTemplateHidesPackagesOutsideItsSelection() {
+        val config = VisibilityConfig(
+            templates = mapOf("allowed" to VisibilityTemplate(isWhitelist = true, appList = setOf("visible.app"))),
+            scope = mapOf("caller.app" to AppRule(applyTemplates = setOf("allowed")))
+        )
+        assertFalse(VisibilityConfigCodec.shouldHide(config, "caller.app", "visible.app", emptySet()))
+        assertTrue(VisibilityConfigCodec.shouldHide(config, "caller.app", "secret.app", emptySet()))
+    }
+
+    @Test fun whitelistTemplateCanExcludeSystemAppsFromFiltering() {
+        val config = VisibilityConfig(
+            templates = mapOf("allowed" to VisibilityTemplate(isWhitelist = true, appList = setOf("visible.app"))),
+            scope = mapOf("caller.app" to AppRule(excludeSystemApps = true, applyTemplates = setOf("allowed")))
+        )
+        assertFalse(VisibilityConfigCodec.shouldHide(config, "caller.app", "android", setOf("android")))
+    }
+
 }
