@@ -263,7 +263,7 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                                 AppListFilter.SYSTEM -> it.isSystem
                                 AppListFilter.ALL -> true
                             }) && (it.label.contains(search, true) || it.packageName.contains(search, true))
-                                }, key = { it.packageName }) { app ->
+                                }, key = { it.key }) { app ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -271,6 +271,7 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(app.label)
                                             Text(app.packageName, style = MaterialTheme.typography.bodySmall)
+                                            Text("用户空间：${app.userId}", style = MaterialTheme.typography.labelSmall)
                                         }
                                         Checkbox(
                                             checked = app.key in template.appList,
