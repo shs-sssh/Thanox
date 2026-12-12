@@ -35,12 +35,12 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
-      - name: Inspect Android 17 SDK packages
+      - name: Inspect Android 16 SDK packages
         run: |
           android sdk list --all --canary | tee /tmp/android-sdk-packages.txt
-          grep -Ei 'platforms/android-37|build-tools/37|cinnamon' /tmp/android-sdk-packages.txt || true
-      - name: Install Android 17 SDK packages
-        run: android sdk install --canary platforms/android-37 build-tools/37.0.0
+          grep -Ei 'platforms/android-36|build-tools/36|baklava' /tmp/android-sdk-packages.txt || true
+      - name: Install Android 16 SDK packages
+        run: android sdk install --canary platforms/android-36 build-tools/36.0.0
       - name: Build debug APK
         run: |
           chmod +x ./gradlew
