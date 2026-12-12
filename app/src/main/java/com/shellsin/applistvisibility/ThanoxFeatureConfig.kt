@@ -29,6 +29,7 @@ data class ThanoxFeatureConfig(
     val skipAudioFocus: Boolean = true,
     val skipNotifications: Boolean = true,
     val skipRecentTasks: Boolean = true,
+    val skipVpn: Boolean = true,
     val taskCleanupEnabled: Boolean = false,
     val taskCleanupPackages: Set<String> = emptySet(),
     val taskSkipNotifications: Boolean = true,
@@ -111,6 +112,7 @@ object ThanoxFeatureConfigCodec {
                 skipAudioFocus = o.optBoolean("skipAudioFocus", defaults.skipAudioFocus),
                 skipNotifications = o.optBoolean("skipNotifications", defaults.skipNotifications),
                 skipRecentTasks = o.optBoolean("skipRecentTasks", defaults.skipRecentTasks),
+                skipVpn = o.optBoolean("skipVpn", defaults.skipVpn),
                 taskCleanupEnabled = o.optBoolean("taskCleanupEnabled", defaults.taskCleanupEnabled),
                 taskCleanupPackages = o.optJSONArray("taskCleanupPackages").strings(),
                 taskSkipNotifications = o.optBoolean("taskSkipNotifications", defaults.taskSkipNotifications),
@@ -158,6 +160,7 @@ object ThanoxFeatureConfigCodec {
             .put("skipAudioFocus", c.skipAudioFocus)
             .put("skipNotifications", c.skipNotifications)
             .put("skipRecentTasks", c.skipRecentTasks)
+            .put("skipVpn", c.skipVpn)
             .put("taskCleanupEnabled", c.taskCleanupEnabled)
             .put("taskCleanupPackages", c.taskCleanupPackages.toJson())
             .put("taskSkipNotifications", c.taskSkipNotifications)
