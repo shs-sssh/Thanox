@@ -22,6 +22,7 @@ import java.lang.reflect.Method
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ConcurrentHashMap
 
 internal class AppProcessHooks(
     private val module: XposedModule,
@@ -29,6 +30,7 @@ internal class AppProcessHooks(
     private val config: ThanoxFeatureConfig
 ) {
     private val processStart = SystemClock.elapsedRealtime()
+    private val recordedIdentityValues = ConcurrentHashMap<String, String>()
     private val activeActivities = AtomicInteger(0)
     private val serviceBindings = Collections.synchronizedMap(IdentityHashMap<ServiceConnection, Context>())
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -215,7 +217,7 @@ internal class AppProcessHooks(
             if (serial != null) {
                 module.hook(serial)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .intercept { chain -> identity("device_id", chain.proceed() as? String) }
+                    .intercept { chain -> identity("serial", chain.proceed() as? String) }
             }
         }.onFailure { log(Log.WARN, "Build serial hook unavailable: $it") }
     }
@@ -228,6 +230,7 @@ internal class AppProcessHooks(
     }
 
     private fun recordIdentityOriginal(field: String, value: String) {
+        if (recordedIdentityValues.put(field, value) == value) return
         runCatching {
             val activityThread = Class.forName("android.app.ActivityThread")
             val context = activityThread.getMethod("currentApplication").invoke(null) as? Context
@@ -238,8 +241,12 @@ internal class AppProcessHooks(
                 putString("value", value)
             }
             val uri = Uri.parse("content://com.shellsin.applistvisibility.provider/config")
-            context.contentResolver.call(uri, "recordIdentityValue", null, extras)
-        }.onFailure { log(Log.WARN, "Unable to record original $field for $packageName: $it") }
+            val result = context.contentResolver.call(uri, "recordIdentityValue", null, extras)
+            check(result?.getBoolean("ok") == true) { result?.getString("error") ?: "recording rejected" }
+        }.onFailure {
+            recordedIdentityValues.remove(field, value)
+            log(Log.WARN, "Unable to record original $field for $packageName: $it")
+        }
     }
 
     private fun log(priority: Int, message: String) {
