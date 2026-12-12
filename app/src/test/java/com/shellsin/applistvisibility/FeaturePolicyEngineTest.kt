@@ -243,7 +243,9 @@ class FeaturePolicyEngineTest {
             backgroundStartRules = listOf("ALLOW com.android.shell example.app", "DENY * example.app"),
             manualCleanupRequestId = 1_765_500_000_000L,
             wakeLockRules = mapOf(app.key to listOf(WakeLockRule("tag", 7))),
-            identityProfiles = listOf(IdentityProfile("id", "Profile", mapOf("android_id" to "value"))),
+            identityProfiles = listOf(
+                IdentityProfile("id", "Profile", mapOf("android_id" to "value"), createAt = 1234L, showN = true)
+            ),
             identityProfileByPackage = mapOf(app.key to "id")
         )
         val decoded = ThanoxFeatureConfigCodec.decode(ThanoxFeatureConfigCodec.encode(original))
