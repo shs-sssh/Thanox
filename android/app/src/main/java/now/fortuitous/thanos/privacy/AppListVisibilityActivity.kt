@@ -377,8 +377,8 @@ private fun AppListVisibilityScreen(
                         appConfig.applyTemplates.remove(templateName)
                     }
                     applied.forEach { caller ->
-                        val appConfig = next.scope.getOrPut(caller) { AppVisibilityAppConfig(useWhitelist = template.isWhitelist) }
-                        if (appConfig.useWhitelist == template.isWhitelist) appConfig.applyTemplates.add(templateName)
+                        next.scope[caller]?.takeIf { it.useWhitelist == template.isWhitelist }
+                            ?.applyTemplates?.add(templateName)
                     }
                 }
                 persist(next)
@@ -550,7 +550,9 @@ private fun TemplateEditDialog(
     val targets = remember(name) { mutableStateListOf<String>().apply { addAll(old?.appList ?: emptySet()) } }
     val applied = remember(name) {
         mutableStateListOf<String>().apply {
-            addAll(config.scope.filterValues { name in it.applyTemplates }.keys)
+            addAll(config.scope.filterValues {
+                name in it.applyTemplates && it.useWhitelist == (old?.isWhitelist ?: whitelist)
+            }.keys)
         }
     }
     var targetDialog by remember { mutableStateOf(false) }
@@ -562,8 +564,18 @@ private fun TemplateEditDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = templateName, onValueChange = { templateName = it }, label = { Text("模板名称") }, singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = !whitelist, onClick = { whitelist = false }, label = { Text("黑名单") })
-                    FilterChip(selected = whitelist, onClick = { whitelist = true }, label = { Text("白名单") })
+                    FilterChip(
+                        selected = !whitelist,
+                        enabled = isNew,
+                        onClick = { whitelist = false },
+                        label = { Text("黑名单") }
+                    )
+                    FilterChip(
+                        selected = whitelist,
+                        enabled = isNew,
+                        onClick = { whitelist = true },
+                        label = { Text("白名单") }
+                    )
                 }
                 TextButton(onClick = { targetDialog = true }) { Text("目标应用（${targets.size}）") }
                 TextButton(onClick = { appliedDialog = true }) { Text("应用到请求应用（${applied.size}）") }
@@ -596,7 +608,7 @@ private fun TemplateEditDialog(
     if (appliedDialog) {
         AppCheckListDialog(
             title = "应用此模板的请求应用",
-            apps = apps,
+            apps = apps.filter { config.scope[it.packageName]?.useWhitelist == whitelist },
             checked = applied.toSet(),
             onConfirm = { applied.clear(); applied.addAll(it); appliedDialog = false },
             onDismiss = { appliedDialog = false }
