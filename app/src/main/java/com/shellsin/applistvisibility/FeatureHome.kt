@@ -38,7 +38,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -47,14 +46,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal data class HomeApp(
@@ -179,52 +174,32 @@ internal fun ThanoxHome() {
 
 @Composable
 private fun HomeMenu(onSelect: (FeatureEntry) -> Unit) {
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
-    BackHandler(enabled = drawerState.isOpen) {
-        scope.launch { drawerState.close() }
-    }
-
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            DrawerSettingsContent(
-                onSelect = { entry ->
-                    scope.launch { drawerState.close() }
-                    onSelect(entry)
-                }
+    Scaffold(
+        topBar = {
+            LargeTopAppBar(
+                title = {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text("Thanox", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "系统管理",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                actions = { HomeStatusBadge() }
             )
         }
-    ) {
-        Scaffold(
-            topBar = {
-                LargeTopAppBar(
-                    title = {
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text("Thanox", fontWeight = FontWeight.SemiBold)
-                            Text("系统管理", style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    },
-                    navigationIcon = {
-                        TextButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Text("☰", style = MaterialTheme.typography.headlineSmall)
-                        }
-                    },
-                    actions = { HomeStatusBadge() }
-                )
-            }
-        ) { padding ->
-            Column(
-                Modifier.fillMaxSize()
-                    .padding(padding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(bottom = 28.dp)
-            ) {
-                FeatureStatusCard(Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
-                homeFeatureGroups.forEach { group ->
-                    HomeFeatureGroupView(group = group, onSelect = onSelect)
-                }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 28.dp)
+        ) {
+            FeatureStatusCard(Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            homeFeatureGroups.forEach { group ->
+                HomeFeatureGroupView(group = group, onSelect = onSelect)
             }
         }
     }
@@ -411,106 +386,6 @@ private fun featureTint(entry: FeatureEntry): Color = when (entry) {
     FeatureEntry.PRIVACY -> Color(0xFFAB47BC)
     FeatureEntry.APP_VISIBILITY -> Color(0xFF5C6BC0)
     FeatureEntry.ALL_APPS -> Color(0xFF78909C)
-}
-
-@Composable
-private fun DrawerSettingsContent(onSelect: (FeatureEntry) -> Unit) {
-    Column(
-        Modifier.fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 28.dp)
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Thanox", style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.SemiBold)
-            Text("设置", style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        HorizontalDivider()
-        DrawerSection("常规")
-        DrawerPreference(R.drawable.ic_feature_apps, "查看全部应用", "应用列表、启动和应用信息") {
-            onSelect(FeatureEntry.ALL_APPS)
-        }
-        DrawerPreference(R.drawable.ic_feature_privacy, "隐藏应用列表", "管理其他应用能够看到的应用") {
-            onSelect(FeatureEntry.APP_VISIBILITY)
-        }
-        DrawerSection("功能设置")
-        DrawerPreference(R.drawable.ic_feature_bg_start, "后台启动", "后台启动规则与应用名单") {
-            onSelect(FeatureEntry.BACKGROUND_START)
-        }
-        DrawerPreference(R.drawable.ic_feature_bg_running, "后台运行", "息屏策略和保留名单") {
-            onSelect(FeatureEntry.BACKGROUND_RUNNING)
-        }
-        DrawerPreference(R.drawable.ic_feature_task_cleanup, "任务清理", "最近任务移除后的处理规则") {
-            onSelect(FeatureEntry.TASK_CLEANUP)
-        }
-        DrawerPreference(R.drawable.ic_feature_permissions, "权限管理", "应用 AppOps 权限模式") {
-            onSelect(FeatureEntry.PERMISSIONS)
-        }
-        DrawerPreference(R.drawable.ic_feature_standby, "乖巧模式", "后台服务和待机控制") {
-            onSelect(FeatureEntry.SMART_STANDBY)
-        }
-        DrawerPreference(R.drawable.ic_feature_wakelock, "唤醒拦截", "唤醒锁标签规则") {
-            onSelect(FeatureEntry.WAKE_LOCK)
-        }
-        DrawerPreference(R.drawable.ic_feature_shortcuts, "净化快捷方式", "快捷方式标签过滤规则") {
-            onSelect(FeatureEntry.SHORTCUTS)
-        }
-        DrawerPreference(R.drawable.ic_feature_sensors, "关闭传感器", "传感器拦截模式") {
-            onSelect(FeatureEntry.SENSORS)
-        }
-        DrawerPreference(R.drawable.ic_feature_privacy, "隐匿", "设备与 SIM 身份字段") {
-            onSelect(FeatureEntry.PRIVACY)
-        }
-        DrawerSection("关于")
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
-            Text("Thanox 独立功能版", style = MaterialTheme.typography.bodyMedium)
-            Text("设置与导航沿用原版 Thanox 的侧边布局",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun DrawerSection(title: String) {
-    Text(
-        title,
-        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 18.dp, bottom = 6.dp),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.primary
-    )
-}
-
-@Composable
-private fun DrawerPreference(
-    icon: Int,
-    title: String,
-    summary: String,
-    onClick: () -> Unit
-) {
-    Row(
-        Modifier.fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Image(
-            painter = painterResource(icon),
-            contentDescription = null,
-            modifier = Modifier.size(34.dp)
-        )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(summary, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Text("›", style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
 }
 
 @Composable
