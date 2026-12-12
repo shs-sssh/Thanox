@@ -892,11 +892,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 (pkg !in cfg.taskCleanupPackages && "$userId:$pkg" !in cfg.taskCleanupPackages)
             ) return
 
-            val notifications = runCatching {
-                val manager = context.getSystemService(NotificationManager::class.java)
-                    ?: error("NotificationManager unavailable")
-                manager.activeNotifications.mapTo(hashSetOf()) { it.packageName }
-            }.getOrNull()
+            val notifications = if (cfg.taskSkipNotifications) activeNotificationKeys(context) else emptySet()
             if (cfg.taskSkipNotifications && notifications == null) return
             val audioUids = activePlaybackUids(context)
             if (cfg.taskSkipAudioFocus && audioUids == null) return
@@ -908,7 +904,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             val state = FeaturePolicyEngine.CleanupContext(
                 packageRef = PackageUser(pkg, userId),
                 hasAudioFocus = packageUid in audioUids.orEmpty(),
-                hasNotification = pkg in notifications.orEmpty(),
+                hasNotification = "$userId:$pkg" in notifications.orEmpty(),
                 hasVpn = packageUid in vpnUids.orEmpty(),
                 isSystemOrCritical = isSystemOrCritical(context, packageUid, pkg),
                 hasForegroundService = process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE } == true
@@ -1006,21 +1002,12 @@ internal class SystemServerHook(private val module: XposedModule) {
         runCatching {
             val activityManager = context.getSystemService(ActivityManager::class.java)
                 ?: error("ActivityManager unavailable")
-            val notifications = runCatching {
-                val manager = context.getSystemService(NotificationManager::class.java)
-                    ?: error("NotificationManager unavailable")
-                manager.activeNotifications.mapTo(hashSetOf()) { it.packageName }
-            }.getOrNull()
+            val notifications = if (cfg.skipNotifications) activeNotificationKeys(context) else emptySet()
             if (cfg.skipNotifications && notifications == null) {
                 log(Log.WARN, "Skip cleanup pass: notification state unavailable")
                 return@runCatching
             }
-            val recent = runCatching {
-                @Suppress("DEPRECATION")
-                activityManager.getRecentTasks(200, 0).mapNotNullTo(hashSetOf()) {
-                    it.baseIntent?.component?.packageName ?: it.baseIntent?.getPackage()
-                }
-            }.getOrNull()
+            val recent = if (cfg.skipRecentTasks) recentTaskKeys(activityManager) else emptySet()
             if (cfg.skipRecentTasks && recent == null) {
                 log(Log.WARN, "Skip cleanup pass: recent-task state unavailable")
                 return@runCatching
@@ -1044,8 +1031,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                         packageRef = PackageUser(pkg, userId),
                         isForeground = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE,
                         hasAudioFocus = process.uid in audioUids.orEmpty(),
-                        hasNotification = pkg in notifications.orEmpty(),
-                        hasRecentTask = pkg in recent.orEmpty(),
+                        hasNotification = "$userId:$pkg" in notifications.orEmpty(),
+                        hasRecentTask = "$userId:$pkg" in recent.orEmpty(),
                         hasVpn = process.uid in vpnUids.orEmpty(),
                         isSystemOrCritical = isSystemOrCritical(context, process.uid, pkg),
                         hasForegroundService = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
@@ -1067,6 +1054,23 @@ internal class SystemServerHook(private val module: XposedModule) {
             packages.any { it in systemApps }
         }.getOrDefault(true)
     }
+
+    private fun activeNotificationKeys(context: Context): Set<String>? = runCatching {
+        val manager = context.getSystemService(NotificationManager::class.java)
+            ?: error("NotificationManager unavailable")
+        manager.activeNotifications.mapTo(hashSetOf()) { notification ->
+            "${notification.user.identifier}:${notification.packageName}"
+        }
+    }.getOrNull()
+
+    private fun recentTaskKeys(activityManager: ActivityManager): Set<String>? = runCatching {
+        @Suppress("DEPRECATION")
+        activityManager.getRecentTasks(200, 0).mapNotNullTo(hashSetOf()) { task ->
+            val packageName = task.baseIntent?.component?.packageName ?: task.baseIntent?.getPackage()
+            if (packageName.isNullOrBlank()) null
+            else "${readIntField(task, "userId") ?: readIntField(task, "mUserId") ?: 0}:$packageName"
+        }
+    }.getOrNull()
 
     private fun activeVpnUids(context: Context): Set<Int>? = runCatching {
         val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
