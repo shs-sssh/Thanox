@@ -1057,13 +1057,10 @@ private fun FeatureGlobalSettingsScreen(
                 }
                 FeatureEntry.SMART_STANDBY -> {
                     SkipOption("停止后台服务", config.standbyStopServices) { save(config.copy(standbyStopServices = it)) }
-                    SkipOption("解绑服务连接（有兼容性风险）", config.standbyUnbindServices) { save(config.copy(standbyUnbindServices = it)) }
                     SkipOption("标记为非活跃", config.standbyMarkInactive) { save(config.copy(standbyMarkInactive = it)) }
                     SkipOption("有通知时跳过", config.standbyBypassNotifications) { save(config.copy(standbyBypassNotifications = it)) }
                     SkipOption("有可见窗口时跳过", config.standbyBypassVisibleWindows) { save(config.copy(standbyBypassVisibleWindows = it)) }
                     SkipOption("阻止后台服务重启", config.standbyBlockServiceRestart) { save(config.copy(standbyBlockServiceRestart = it)) }
-                    Text("解绑服务连接可能影响依赖后台服务的应用，建议保持关闭。",
-                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
                 FeatureEntry.PERMISSIONS -> Text("权限模式在应用详情中设置。")
                 FeatureEntry.WAKE_LOCK -> Text("唤醒锁标签规则在应用详情中设置。")
