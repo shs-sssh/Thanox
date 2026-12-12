@@ -34,6 +34,43 @@ class FeaturePolicyEngineTest {
         ))
     }
 
+    @Test fun backgroundStartDefaultsToAllowAndUsesTargetBlockList() {
+        val config = ThanoxFeatureConfig(backgroundStartEnabled = true, backgroundStartBlocked = setOf(app.key))
+        val request = FeaturePolicyEngine.StartRequest(
+            target = app,
+            callerUid = 10_001,
+            callerPackage = "caller.app"
+        )
+        assertTrue(FeaturePolicyEngine.shouldBlockBackgroundStart(config, request))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(
+            config.copy(backgroundStartBlocked = emptySet()), request
+        ))
+    }
+
+    @Test fun backgroundStartHonorsOriginalThanoxBypasses() {
+        val config = ThanoxFeatureConfig(backgroundStartEnabled = true, backgroundStartBlocked = setOf(app.key))
+        val base = FeaturePolicyEngine.StartRequest(target = app, callerUid = 10_001, callerPackage = "caller.app")
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(targetUid = 10_001)))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(targetIsForeground = true)))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(targetProcessRunning = true)))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(targetHasAccessibilityService = true)))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(isDefaultIme = true)))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(isDefaultSmsApp = true)))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, base.copy(callerPackages = setOf("trusted.caller"))))
+    }
+
+    @Test fun backgroundStartRulesSupportAllowDenyWildcardsAndShell() {
+        val base = FeaturePolicyEngine.StartRequest(target = app, callerUid = 10_001, callerPackage = "caller.app")
+        val deny = ThanoxFeatureConfig(backgroundStartEnabled = true, backgroundStartRules = listOf("DENY caller.app example.app"))
+        assertTrue(FeaturePolicyEngine.shouldBlockBackgroundStart(deny, base))
+        val allow = deny.copy(backgroundStartRules = listOf("ALLOW caller.app example.app"))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(allow, base))
+        val shellDeny = deny.copy(backgroundStartRules = listOf("DENY SHELL example.app"))
+        assertTrue(FeaturePolicyEngine.shouldBlockBackgroundStart(
+            shellDeny, base.copy(callerUid = 2000, callerPackage = "com.android.shell", callerPackages = setOf("com.android.shell"), isSystemCaller = true)
+        ))
+    }
+
     @Test fun screenOffCleanupHonorsKeepAndSkipConditions() {
         val config = ThanoxFeatureConfig(backgroundRunningEnabled = true, backgroundRunningKeep = setOf(app.key))
         assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(config, FeaturePolicyEngine.CleanupContext(app)))
