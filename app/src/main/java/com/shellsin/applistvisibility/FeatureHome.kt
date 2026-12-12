@@ -1797,6 +1797,9 @@ private fun PrivacySettingsScreen(
     var values by remember(selectedProfileId, config.identityProfiles) {
         mutableStateOf(profile?.values.orEmpty())
     }
+    var showN by remember(selectedProfileId, config.identityProfiles) {
+        mutableStateOf(profile?.showN ?: false)
+    }
     var selectedPackages by remember(selectedProfileId, config.identityProfileByPackage) {
         mutableStateOf(config.identityProfileByPackage.filterValues { it == selectedProfileId }.keys)
     }
@@ -1864,7 +1867,9 @@ private fun PrivacySettingsScreen(
         val updated = IdentityProfile(
             id = current.id,
             label = profileName.trim().ifBlank { current.label },
-            values = values.filterValues { it.isNotBlank() }
+            values = values.filterValues { it.isNotBlank() },
+            createAt = current.createAt,
+            showN = showN
         )
         val profiles = config.identityProfiles.filterNot { it.id == current.id } + updated
         val mapping = config.identityProfileByPackage.filterValues { it != current.id } +
@@ -1922,11 +1927,19 @@ private fun PrivacySettingsScreen(
                     Button(onClick = ::createProfile) { Text("新建配置") }
                 }
                 if (config.identityProfiles.isNotEmpty()) {
+                    val orderedProfiles = config.identityProfiles.sortedWith(
+                        compareByDescending<IdentityProfile> { item ->
+                            config.identityProfileByPackage.count { it.value == item.id }
+                        }.thenBy { it.label.lowercase() }
+                    )
+                    val profileOptions = orderedProfiles.associateBy { item ->
+                        "${item.label}（绑定 ${config.identityProfileByPackage.count { it.value == item.id }} 个应用）"
+                    }
                     FilterDropDown(
                         title = "当前配置：${profile?.label ?: "请选择"}",
-                        options = config.identityProfiles.map { it.label },
+                        options = profileOptions.keys.toList(),
                         onSelected = { label ->
-                            selectedProfileId = config.identityProfiles.first { it.label == label }.id
+                            selectedProfileId = profileOptions[label]?.id.orEmpty()
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1941,6 +1954,15 @@ private fun PrivacySettingsScreen(
                         label = { Text("配置名称") },
                         singleLine = true
                     )
+                    Text(
+                        "创建时间：${if (profile.createAt > 0L) java.text.DateFormat.getDateTimeInstance().format(java.util.Date(profile.createAt)) else "未知"} · 使用应用数：${config.identityProfileByPackage.count { it.value == profile.id }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("显示隐匿访问通知", Modifier.weight(1f))
+                        Switch(showN, onCheckedChange = { showN = it })
+                    }
                     Text("本机实际读取值与伪装值对照", style = MaterialTheme.typography.titleMedium)
                     if (compareOptions.isNotEmpty()) {
                         FilterDropDown(
