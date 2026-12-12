@@ -26,6 +26,16 @@ class ConfigProvider : ContentProvider() {
         val prefs = preferences()
         return when (method) {
             "getConfig" -> Bundle().apply { putString("json", prefs.getString("config", null)) }
+            "getFeatureConfig" -> Bundle().apply { putString("json", prefs.getString("feature_config", null)) }
+            "setFeatureConfig" -> Bundle().apply {
+                val json = extras?.getString("json")
+                if (json.isNullOrBlank()) {
+                    putString("error", "empty_config")
+                } else {
+                    prefs.edit().putString("feature_config", json).commit()
+                    putBoolean("ok", true)
+                }
+            }
             "setHookStatus" -> Bundle().apply {
                 prefs.edit().putBoolean("hook_active", extras?.getBoolean("active", false) ?: false).commit()
                 putBoolean("ok", true)
