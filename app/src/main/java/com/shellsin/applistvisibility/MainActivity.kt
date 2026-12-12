@@ -38,7 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private data class InstalledApp(
     val packageName: String,
@@ -89,24 +90,21 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
 
     LaunchedEffect(Unit) {
         runCatching {
-            var snapshot = emptyList<InstalledAppSnapshot>()
-            for (attempt in 0 until 6) {
-                snapshot = ConfigStore.installedApps(context)
-                if (snapshot.isNotEmpty()) break
-                delay(1_000L)
-            }
+            val snapshot = withContext(Dispatchers.IO) { ConfigStore.installedApps(context) }
             val installed = if (snapshot.isNotEmpty()) {
                 snapshot.map { InstalledApp(it.packageName, it.label, it.system, it.uid, it.userId) }
             } else {
-                message = "system_server 多用户应用快照不可用，当前暂时只显示本空间；请确认 Hook 已启动后重新进入。"
+                message = "system_server 多用户应用快照暂不可用，已先显示本空间应用；Hook 就绪后重新进入可加载其他用户空间。"
                 @Suppress("DEPRECATION")
-                context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA).map {
-                    InstalledApp(
-                        it.packageName,
-                        runCatching { it.loadLabel(context.packageManager).toString() }.getOrDefault(it.packageName),
-                        (it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0,
-                        it.uid
-                    )
+                withContext(Dispatchers.IO) {
+                    context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA).map {
+                        InstalledApp(
+                            it.packageName,
+                            runCatching { it.loadLabel(context.packageManager).toString() }.getOrDefault(it.packageName),
+                            (it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0,
+                            it.uid
+                        )
+                    }
                 }
             }
             apps.clear()
