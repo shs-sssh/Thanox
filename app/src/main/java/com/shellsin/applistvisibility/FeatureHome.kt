@@ -663,6 +663,12 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         return
     }
 
+    val compareApps = apps.filter { it.key in selectedPackages }
+    val compareOptions = compareApps.associateBy {
+        "${it.label}（空间 ${it.userId}） · ${it.packageName}"
+    }
+    val compareApp = compareApps.firstOrNull { it.key == compareAppKey } ?: compareApps.firstOrNull()
+
     val visibleApps = apps.filter { app ->
         // Keep every installed app visible: an empty observation list must not hide
         // the only place where users can inspect diagnostics or add a manual lock rule.
@@ -1769,6 +1775,7 @@ private fun PrivacySettingsScreen(
     var newProfileName by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var originalValues by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var compareAppKey by remember { mutableStateOf("") }
 
     val fields = listOf(
         "device_id" to "设备序列号/设备标识",
@@ -1934,11 +1941,29 @@ private fun PrivacySettingsScreen(
                         singleLine = true
                     )
                     Text("本机实际读取值与伪装值对照", style = MaterialTheme.typography.titleMedium)
+                    if (compareOptions.isNotEmpty()) {
+                        FilterDropDown(
+                            title = "原始值对照应用：${compareApp?.label ?: "选择应用"}",
+                            options = compareOptions.keys.toList(),
+                            onSelected = { option -> compareAppKey = compareOptions[option]?.key.orEmpty() },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text(
+                            "尚未绑定应用，当前显示 system_server 读取到的设备/SIM 原始值。选择应用并启动后，可采集该应用实际读到的原始值。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     fields.forEach { (key, label) ->
+                        val appOriginal = compareApp?.let {
+                            originalValues["${it.userId}:${it.packageName}:$key"]
+                        }
+                        val original = appOriginal ?: originalValues[key]
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(label, style = MaterialTheme.typography.labelLarge)
                             Text(
-                                "本机原始值：${originalValues[key] ?: "暂未读取或系统未提供"}",
+                                "${if (appOriginal != null) "目标应用原始值" else "system_server 读取值"}：${original ?: "暂未读取或系统未提供"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2035,7 +2060,7 @@ private fun PrivacySettingsScreen(
                                 Text("用户空间：${app.userId}", style = MaterialTheme.typography.labelSmall)
                                 val observedAndroidId = originalValues["${app.userId}:${app.packageName}:android_id"]
                                 Text(
-                                    if (observedAndroidId != null) "已读取该应用原始 Android ID"
+                                    if (observedAndroidId != null) "该应用原始 Android ID：$observedAndroidId"
                                     else "尚未采集应用级 Android ID（应用读取后自动记录）",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
