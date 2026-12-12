@@ -24,7 +24,7 @@ android {
 }
 dependencies {
     compileOnly(libs.libxposed.api)
-    implementation("io.github.libxposed:service:102.0.1")
+    implementation("io.github.libxposed:service:102.0.0")
     implementation(libs.activity.compose)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
