@@ -1,7 +1,8 @@
 package com.shellsin.applistvisibility.hook
 
 import github.tornaco.android.thanos.services.patch.common.am.AMSLifeCycleHelper
-import github.tornaco.android.thanos.services.patch.common.am.XTaskHelper.toXTask
+import github.tornaco.android.thanos.services.patch.common.LocalServicesHelper
+import github.tornaco.android.thanos.services.patch.common.wm.XTaskHelper.toXTask
 import github.tornaco.android.thanos.services.patch.common.content.pm.PackageManagerInternalHelper
 import github.tornaco.android.thanos.services.patch.common.firewall.IFWHelper
 import github.tornaco.android.thanos.services.patch.common.wm.ATMLifeCycleHelper
