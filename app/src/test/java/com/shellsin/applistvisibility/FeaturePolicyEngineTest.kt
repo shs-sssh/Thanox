@@ -103,6 +103,24 @@ class FeaturePolicyEngineTest {
         assertEquals("real", FeaturePolicyEngine.identityValue(config, "other.app", "android_id", "real"))
     }
 
+    @Test fun appOpsModePreservesDistinctModesAndGlobalSwitch() {
+        val config = ThanoxFeatureConfig(
+            appOpsEnabled = true,
+            appOps = mapOf(app.key to listOf(AppOpRule(26, 2)))
+        )
+        assertEquals(2, FeaturePolicyEngine.appOpMode(config, app, 26))
+        assertNull(FeaturePolicyEngine.appOpMode(config.copy(appOpsEnabled = false), app, 26))
+        assertNull(FeaturePolicyEngine.appOpMode(config, app, 27))
+    }
+
+    @Test fun shortcutCodecLoadsOriginalThanoxDefaultRulesWhenNoConfigExists() {
+        val config = ThanoxFeatureConfigCodec.decode("{}")
+        assertTrue("卸载" in config.shortcutCommonRegexes)
+        assertTrue(config.shortcutRules.any {
+            it.packageName == "com.xunmeng.pinduoduo" && "现金可提现" in it.exactLabels
+        })
+    }
+
     @Test fun configCodecRoundTripsFeatureRules() {
         val original = ThanoxFeatureConfig(
             backgroundStartEnabled = true,
