@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 internal data class HomeApp(
     val packageName: String,
@@ -1700,17 +1701,17 @@ private fun PrivacySettingsScreen(
     onSave: (ThanoxFeatureConfig) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var selectingApps by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     var appFilter by remember { mutableStateOf(AppListFilter.THIRD_PARTY) }
-    var selectedPackages by remember(config.identityProfileByPackage) {
-        mutableStateOf(config.identityProfileByPackage.filterValues { it == "default" }.keys)
-    }
-    var values by remember(config.identityProfiles) {
-        mutableStateOf(config.identityProfiles.firstOrNull { it.id == "default" }?.values.orEmpty())
-    }
+    var selectedProfileId by remember { mutableStateOf(config.identityProfiles.firstOrNull()?.id.orEmpty()) }
+    var newProfileName by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var originalValues by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+
     val fields = listOf(
-        "device_id" to "设备序列号",
+        "device_id" to "设备序列号/设备标识",
         "android_id" to "Android ID",
         "line1_number" to "本机号码",
         "sim_serial" to "SIM 卡序列号",
@@ -1727,6 +1728,17 @@ private fun PrivacySettingsScreen(
         "meid_1" to "MEID 1",
         "meid_2" to "MEID 2"
     )
+    val profile = config.identityProfiles.firstOrNull { it.id == selectedProfileId }
+    var profileName by remember(selectedProfileId, config.identityProfiles) {
+        mutableStateOf(profile?.label.orEmpty())
+    }
+    var values by remember(selectedProfileId, config.identityProfiles) {
+        mutableStateOf(profile?.values.orEmpty())
+    }
+    var selectedPackages by remember(selectedProfileId, config.identityProfileByPackage) {
+        mutableStateOf(config.identityProfileByPackage.filterValues { it == selectedProfileId }.keys)
+    }
+
     val visibleApps = apps.filter { app ->
         (when (appFilter) {
             AppListFilter.THIRD_PARTY -> !app.system
@@ -1736,14 +1748,74 @@ private fun PrivacySettingsScreen(
             app.packageName.contains(search, true))
     }
 
+    LaunchedEffect(Unit) {
+        while (true) {
+            val raw = runCatching {
+                context.contentResolver.call(ConfigStore.CONFIG_URI, "getIdentitySnapshot", null, null)
+                    ?.getString("json")
+            }.getOrNull()
+            originalValues = runCatching {
+                val json = JSONObject(raw ?: "{}")
+                buildMap {
+                    fields.forEach { (key, _) ->
+                        json.optString(key).takeIf { it.isNotBlank() }?.let { put(key, it) }
+                    }
+                }
+            }.getOrDefault(emptyMap())
+            delay(5_000L)
+        }
+    }
+
     BackHandler(enabled = true) {
         if (selectingApps) selectingApps = false else onBack()
+    }
+
+    fun createProfile() {
+        val label = newProfileName.trim()
+        when {
+            label.isEmpty() -> message = "请先输入配置名称"
+            config.identityProfiles.any { it.label.equals(label, ignoreCase = true) } ->
+                message = "已存在同名配置，请换一个名称"
+            else -> {
+                val id = "identity_${System.currentTimeMillis()}"
+                val next = config.copy(
+                    identityProfiles = config.identityProfiles + IdentityProfile(id, label, emptyMap())
+                )
+                onSave(next)
+                selectedProfileId = id
+                newProfileName = ""
+                message = "身份配置已创建。填写需要伪装的字段，留空则保留本机原始值。"
+            }
+        }
+    }
+
+    fun saveProfile() {
+        val current = profile ?: return
+        val updated = IdentityProfile(
+            id = current.id,
+            label = profileName.trim().ifBlank { current.label },
+            values = values.filterValues { it.isNotBlank() }
+        )
+        val profiles = config.identityProfiles.filterNot { it.id == current.id } + updated
+        val mapping = config.identityProfileByPackage.filterValues { it != current.id } +
+            selectedPackages.associateWith { current.id }
+        onSave(config.copy(
+            privacyEnabled = true,
+            identityProfiles = profiles,
+            identityProfileByPackage = mapping
+        ))
+        selectedPackages.forEach { pkg ->
+            ThanoxRemoteConfig.requestScope(pkg) { _, result ->
+                message = if (result.isNotBlank()) result else "作用域请求已提交"
+            }
+        }
+        message = "身份配置已保存；已选择应用的作用域请求已提交"
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (selectingApps) "选择隐匿应用" else "隐匿设置") },
+                title = { Text(if (selectingApps) "选择隐匿应用" else "隐匿身份配置") },
                 navigationIcon = {
                     TextButton(onClick = {
                         if (selectingApps) selectingApps = false else onBack()
@@ -1760,47 +1832,102 @@ private fun PrivacySettingsScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("启用隐匿功能", Modifier.weight(1f))
-                    Switch(config.privacyEnabled, onCheckedChange = { onSave(config.copy(privacyEnabled = it)) })
+                    Switch(config.privacyEnabled, onCheckedChange = {
+                        onSave(config.copy(privacyEnabled = it))
+                    })
                 }
-                Text("设备身份信息", style = MaterialTheme.typography.titleMedium)
-                fields.forEach { (key, label) ->
+                Text(
+                    "每个身份配置是一套独立的设备/SIM 伪装值。先创建配置，再填写要修改的字段，最后选择应用绑定配置。未填写的字段不修改。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
-                        value = values[key].orEmpty(),
-                        onValueChange = { value ->
-                            values = values.toMutableMap().apply {
-                                if (value.isBlank()) remove(key) else put(key, value)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(label) },
+                        value = newProfileName,
+                        onValueChange = { newProfileName = it },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("新身份配置名称") },
                         singleLine = true
                     )
+                    Button(onClick = ::createProfile) { Text("新建配置") }
                 }
-                Text("未填写的字段保持设备原始值。", style = MaterialTheme.typography.bodySmall)
-                Button(
-                    onClick = {
-                        val profile = IdentityProfile(
-                            "default", "默认隐匿配置", values.filterValues { it.isNotBlank() }
-                        )
-                        onSave(config.copy(
-                            privacyEnabled = true,
-                            identityProfiles = config.identityProfiles.filterNot { it.id == "default" } + profile,
-                            identityProfileByPackage = config.identityProfileByPackage.filterValues { it != "default" } +
-                                selectedPackages.associateWith { "default" }
-                        ))
-                        selectedPackages.forEach { pkg ->
-                            ThanoxRemoteConfig.requestScope(pkg) { _, _ -> }
+                if (config.identityProfiles.isNotEmpty()) {
+                    FilterDropDown(
+                        title = "当前配置：${profile?.label ?: "请选择"}",
+                        options = config.identityProfiles.map { it.label },
+                        onSelected = { label ->
+                            selectedProfileId = config.identityProfiles.first { it.label == label }.id
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (profile == null) {
+                    Text("尚无身份配置。输入名称并点击“新建配置”后即可开始配置。")
+                } else {
+                    OutlinedTextField(
+                        value = profileName,
+                        onValueChange = { profileName = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("配置名称") },
+                        singleLine = true
+                    )
+                    Text("本机实际读取值与伪装值对照", style = MaterialTheme.typography.titleMedium)
+                    fields.forEach { (key, label) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(label, style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                "本机原始值：${originalValues[key] ?: "暂未读取或系统未提供"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = values[key].orEmpty(),
+                                onValueChange = { value ->
+                                    values = values.toMutableMap().apply {
+                                        if (value.isBlank()) remove(key) else put(key, value)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("伪装值（留空保持原始值）") },
+                                singleLine = true
+                            )
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("保存隐匿配置") }
-                OutlinedButton(
-                    onClick = { selectingApps = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("选择应用（已选 ${selectedPackages.size} 个）") }
+                    }
+                    if (originalValues.containsKey("android_id")) {
+                        Text(
+                            "说明：上方 Android ID 是 system_server 用户上下文读取值。Android 8.0 及以上的 Android ID 还会按应用签名和用户隔离，不能把 system_server 的值误认为每个目标应用的原始值。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text("已绑定应用：${selectedPackages.size} 个")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = ::saveProfile, modifier = Modifier.weight(1f)) {
+                            Text("保存并同步配置")
+                        }
+                        OutlinedButton(onClick = { selectingApps = true }, modifier = Modifier.weight(1f)) {
+                            Text("选择应用")
+                        }
+                    }
+                    TextButton(onClick = {
+                        val remaining = config.identityProfiles.filterNot { it.id == profile.id }
+                        onSave(config.copy(
+                            identityProfiles = remaining,
+                            identityProfileByPackage = config.identityProfileByPackage.filterValues { it != profile.id }
+                        ))
+                        selectedProfileId = remaining.firstOrNull()?.id.orEmpty()
+                        message = "身份配置已删除，关联应用已解除绑定"
+                    }) { Text("删除当前配置") }
+                }
+                if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
             }
         } else {
             Column(Modifier.fillMaxSize().padding(padding)) {
+                Text(
+                    "勾选要使用“${profile?.label ?: "当前身份配置"}”的应用。保存配置后，目标应用还需要在 LSPosed 中启用本模块作用域。",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.bodySmall
+                )
                 FilterDropDown(
                     title = "应用范围：${appFilter.title}",
                     options = AppListFilter.entries.map { it.title },
