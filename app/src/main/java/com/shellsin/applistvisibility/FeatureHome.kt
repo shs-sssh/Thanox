@@ -2066,6 +2066,7 @@ private fun AllAppsScreen(onBack: () -> Unit) {
     var appFilter by remember { mutableStateOf(AppListFilter.THIRD_PARTY) }
     var sortBy by remember { mutableStateOf(AppSort.NAME) }
     var showSearch by remember { mutableStateOf(true) }
+    var launchMessage by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         runCatching { loadHomeApps(context) }
@@ -2119,6 +2120,10 @@ private fun AllAppsScreen(onBack: () -> Unit) {
                     modifier = Modifier.weight(1f)
                 )
             }
+            if (launchMessage.isNotBlank()) {
+                Text(launchMessage, modifier = Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.bodySmall)
+            }
             LazyColumn(Modifier.weight(1f)) {
                 items(visibleApps, key = { it.key }) { app ->
                     Row(
@@ -2146,7 +2151,14 @@ private fun AllAppsScreen(onBack: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         TextButton(onClick = {
-                            context.packageManager.getLaunchIntentForPackage(app.packageName)?.let(context::startActivity)
+                            runCatching {
+                                val launcherApps = context.getSystemService(android.content.pm.LauncherApps::class.java)
+                                    ?: error("LauncherApps unavailable")
+                                val user = android.os.UserHandle.of(app.userId)
+                                val activity = launcherApps.getActivityList(app.packageName, user).firstOrNull()
+                                    ?: error("该空间没有可启动的 Activity")
+                                launcherApps.startMainActivity(activity.componentName, user, null, null)
+                            }.onFailure { launchMessage = "启动失败：${it.message}" }
                         }) { Text("启动") }
                         TextButton(onClick = {
                             context.startActivity(
