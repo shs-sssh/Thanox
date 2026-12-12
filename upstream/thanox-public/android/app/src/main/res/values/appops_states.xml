@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?><!--
+/*
+**
+** Copyright 2007 The Android Open Source Project
+**
+** Licensed under the Apache License, Version 2.0 (the "License");
+** you may not use this file except in compliance with the License.
+** You may obtain a copy of the License at
+**
+**     http://www.apache.org/licenses/LICENSE-2.0
+**
+** Unless required by applicable law or agreed to in writing, software
+** distributed under the License is distributed on an "AS IS" BASIS,
+** WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+** See the License for the specific language governing permissions and
+** limitations under the License.
+*/
+ -->
+
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+
+
+    <integer-array name="module_ops_op_icon">
+        <item>@drawable/module_ops_ic_map_pin_fill</item>
+        <item>@drawable/module_ops_ic_map_pin_fill</item>
+        <item>@drawable/module_ops_ic_map_pin_fill</item>
+        <item>@drawable/module_ops_ic_vibration</item>
+        <item>@drawable/module_ops_ic_contacts_fill</item>
+        <item>@drawable/module_ops_ic_user_add_fill</item>
+        <item>@drawable/module_ops_ic_arrow_right_down_fill</item>
+        <item>@drawable/module_ops_ic_arrow_right_down_fill</item>
+        <item>@drawable/module_ops_ic_calendar_2_fill</item>
+        <item>@drawable/module_ops_ic_calendar_2_fill</item>
+        <item>@drawable/module_ops_ic_map_pin_fill</item>
+        <item>@drawable/module_ops_ic_message_3_fill</item>
+        <item>@drawable/module_ops_ic_map_pin_fill</item>
+        <item>@drawable/module_ops_ic_call</item>
+        <item>@drawable/module_ops_ic_message_fill</item>
+        <item>@drawable/module_ops_ic_chat_new_fill</item>
+        <item>@drawable/module_ops_ic_chat_download_fill</item>
+        <item>@drawable/module_ops_ic_chat_download_fill</item>
+        <item>@drawable/module_ops_ic_chat_download_fill</item>
+        <item>@drawable/module_ops_ic_chat_download_fill</item>
+        <item>@drawable/module_ops_ic_chat_forward_fill</item>
+        <item>@drawable/module_ops_ic_message_fill</item>
+        <item>@drawable/module_ops_ic_chat_new_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_ops_ic_focus_fill</item>
+        <item>@drawable/module_ops_ic_notification_badge_fill</item>
+        <item>@drawable/module_ops_ic_camera_fill</item>
+        <item>@drawable/module_ops_ic_mic_2_fill</item>
+        <item>@drawable/module_ops_ic_music_fill</item>
+        <item>@drawable/module_ops_ic_clipboard_fill</item>
+        <item>@drawable/module_ops_ic_clipboard_fill</item>
+        <item>@drawable/module_ops_ic_speed_fill</item>
+        <item>@drawable/module_ops_ic_focus_fill</item>
+        <item>@drawable/module_ops_ic_volume_up_fill</item>
+        <item>@drawable/module_ops_ic_hearing</item>
+        <item>@drawable/module_ops_ic_ring_volume</item>
+        <item>@drawable/module_ops_ic_music_fill</item>
+        <item>@drawable/module_ops_ic_time_fill</item>
+        <item>@drawable/module_ops_ic_notification_badge_fill</item>
+        <item>@drawable/module_ops_ic_bluetooth_fill</item>
+        <item>@drawable/module_ops_ic_smartphone_line</item>
+        <item>@drawable/module_ops_ic_map_pin_fill</item>
+        <item>@drawable/module_ops_ic_map_pin_fill</item>
+        <item>@drawable/module_ops_ic_file_list_fill</item>
+        <item>@drawable/module_ops_ic_mic_off_fill</item>
+        <item>@drawable/module_ops_ic_user_smile_fill</item>
+        <item>@drawable/module_ops_ic_cast_fill</item>
+        <item>@drawable/module_ops_ic_vpn_key</item>
+        <item>@drawable/module_ops_ic_wallpaper</item>
+        <item>@drawable/module_ops_ic_accessibility</item>
+        <item>@drawable/module_ops_ic_crop_fill</item>
+        <item>@drawable/module_ops_ic_cellphone_fill</item>
+        <item>@drawable/module_ops_ic_voicemail</item>
+        <item>@drawable/module_ops_ic_call</item>
+        <item>@drawable/module_ops_ic_call</item>
+        <item>@drawable/moduel_ops_ic_fingerprint</item>
+        <item>@drawable/module_ops_ic_directions_run</item>
+        <item>@drawable/moduel_ops_ic_broadcast_fill</item>
+        <item>@drawable/module_ops_ic_map_pin_fill</item>
+        <item>@drawable/module_ops_ic_hard_drive_2_fill</item>
+        <item>@drawable/module_ops_ic_hard_drive_2_fill</item>
+        <item>@drawable/module_ops_ic_smartphone_line</item>
+        <item>@drawable/module_ops_ic_account_circle_fill</item>
+        <item>@drawable/moduel_ops_ic_checkbox_blank_circle_fill</item>
+        <item>@drawable/module_ops_ic_accessibility</item>
+        <item>@drawable/module_ops_ic_call</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_ops_ic_smartphone_line</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_ops_ic_call</item>
+        <item>@drawable/moduel_ops_ic_checkbox_blank_circle_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_common_ic_settings_fill</item>
+
+        <item>@drawable/module_common_ic_settings_fill</item>
+        <item>@drawable/module_ops_ic_brightness_5_black_24dp</item>
+        <item>@drawable/module_ops_ic_apps_fill</item>
+        <item>@drawable/module_ops_ic_apps_fill</item>
+        <item>@drawable/module_ops_ic_map_pin_fill</item>
+        <item>@drawable/module_ops_ic_sensor</item>
+
+    </integer-array>
+
+    <string-array name="module_ops_filter_by_op_mode">
+        <item>@string/module_ops_mode_all</item>
+        <item>@string/module_ops_mode_allow</item>
+        <item>@string/module_ops_mode_ignore</item>
+    </string-array>
+</resources>

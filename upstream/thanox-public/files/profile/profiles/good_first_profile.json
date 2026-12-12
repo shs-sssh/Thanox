@@ -1,0 +1,16 @@
+{
+    "author": "Tornaco",
+    "version": 2,
+    "tags": [
+        "app_opt"
+    ],
+    "profile": {
+        "name": "The first profile",
+        "description": "Contribute online profile via github.",
+        "priority": 1,
+        "condition": "example",
+        "actions": [
+            "example"
+        ]
+    }
+}

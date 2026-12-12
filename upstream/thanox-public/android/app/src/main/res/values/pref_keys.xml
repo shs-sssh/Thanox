@@ -1,0 +1,273 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="key_app_ui" translatable="false">key_app_ui</string>
+    <string name="key_app_theme" translatable="false">key_app_theme</string>
+    <string name="key_app_icon_pack" translatable="false">key_app_icon_pack</string>
+    <string name="key_use_round_icon" translatable="false">key_use_round_icon</string>
+
+    <string name="key_app_list_item" translatable="false">key_app_list_item</string>
+    <string name="key_app_list_item_show_pkg" translatable="false">key_app_list_item_show_pkg</string>
+    <string name="key_app_list_item_show_version" translatable="false">key_app_list_item_show_version</string>
+
+    <string name="key_developer" translatable="false">key_developer</string>
+    <string name="key_general" translatable="false">key_general</string>
+    <string name="key_power" translatable="false">key_power</string>
+    <string name="key_enable_logging" translatable="false">key_enable_logging</string>
+    <string name="key_crash" translatable="false">key_crash</string>
+    <string name="key_show_current_activity" translatable="false">key_show_current_activity</string>
+    <string name="key_show_net_stat" translatable="false">key_show_net_stat</string>
+    <string name="key_enable_global_white_list" translatable="false">key_enable_global_white_list</string>
+    <string name="key_app_stability_upkeep_enabled" translatable="false">key_app_stability_upkeep_enabled</string>
+    <string name="key_enable_power_save" translatable="false">key_enable_power_save</string>
+    <string name="key_enable_battery_drain_app_reminging" translatable="false">key_enable_battery_drain_app_reminging</string>
+    <string name="key_process_manage_ui_v2" translatable="false">key_process_manage_ui_v2</string>
+    <string name="key_theme_attr_preview" translatable="false">key_theme_attr_preview</string>
+    <string name="key_settings_record_viewer" translatable="false">key_settings_record_viewer</string>
+    <string name="key_test_new_ops" translatable="false">key_test_new_ops</string>
+    <string name="key_test_new_home" translatable="false">key_test_new_home</string>
+
+    <string name="key_about" translatable="false">key_about</string>
+    <string name="key_feedback" translatable="false">key_feedback</string>
+    <string name="key_build_info_server" translatable="false">key_build_info_server</string>
+    <string name="key_build_info_app" translatable="false">key_build_info_app</string>
+    <string name="key_patch_info" translatable="false">key_patch_info</string>
+    <string name="key_ignore_system_app" translatable="false">key_ignore_system_app</string>
+    <string name="key_donate" translatable="false">key_donate</string>
+    <string name="key_icon_maker" translatable="false">key_icon_maker</string>
+    <string name="key_open_source_license" translatable="false">key_open_source_license</string>
+    <string name="key_rss_e" translatable="false">key_rss_e</string>
+    <string name="key_email" translatable="false">key_email</string>
+    <string name="key_contributors" translatable="false">key_contributors</string>
+    <string name="key_open_source" translatable="false">key_open_source</string>
+
+    <string name="key_cheat_field_line1_num" translatable="false">key_cheat_field_line1_num</string>
+    <string name="key_cheat_field_device_id" translatable="false">key_cheat_field_device_id</string>
+    <string name="key_cheat_field_android_id" translatable="false">key_cheat_field_android_id</string>
+    <string name="key_cheat_field_sim_serial" translatable="false">key_cheat_field_sim_serial</string>
+
+    <string name="key_cheat_field_net_country_iso" translatable="false">key_cheat_field_net_country_iso</string>
+    <string name="key_cheat_field_net_op" translatable="false">key_cheat_field_net_op</string>
+    <string name="key_cheat_field_net_op_name" translatable="false">key_cheat_field_net_op_name</string>
+
+    <string name="key_cheat_field_sim_country_iso" translatable="false">key_cheat_field_sim_country_iso</string>
+    <string name="key_cheat_field_sim_op" translatable="false">key_cheat_field_sim_op</string>
+    <string name="key_cheat_field_sim_op_name" translatable="false">key_cheat_field_sim_op_name</string>
+
+
+    <string name="key_cheat_field_imei_slot_" translatable="false">key_cheat_field_imei_slot_</string>
+    <string name="key_cheat_field_imei_slot_1" translatable="false">key_cheat_field_imei_slot_1</string>
+    <string name="key_cheat_field_imei_slot_2" translatable="false">key_cheat_field_imei_slot_2</string>
+    <string name="key_cheat_field_imei_slot_3" translatable="false">key_cheat_field_imei_slot_3</string>
+
+    <string name="key_cheat_field_meid_slot_" translatable="false">key_cheat_field_meid_slot_</string>
+    <string name="key_cheat_field_meid_slot_1" translatable="false">key_cheat_field_meid_slot_1</string>
+    <string name="key_cheat_field_meid_slot_2" translatable="false">key_cheat_field_meid_slot_2</string>
+    <string name="key_cheat_field_meid_slot_3" translatable="false">key_cheat_field_meid_slot_3</string>
+
+    <string name="key_cheat_field_installed_apps" translatable="false">key_cheat_field_installed_apps</string>
+    <string name="key_cheat_field_show_cheated_app_notifications" translatable="false">key_cheat_field_show_cheated_app_notifications</string>
+
+    <string name="key_original_field_line1_num" translatable="false">key_original_field_line1_num</string>
+    <string name="key_original_field_device_id" translatable="false">key_original_field_device_id</string>
+    <string name="key_original_field_android_id" translatable="false">key_original_field_android_id</string>
+    <string name="key_original_field_sim_serial" translatable="false">key_original_field_sim_serial</string>
+
+    <string name="key_original_field_sim_country_iso" translatable="false">key_original_field_sim_country_iso</string>
+    <string name="key_original_field_net_country_iso" translatable="false">key_original_field_net_country_iso</string>
+
+    <string name="key_original_field_net_op_" translatable="false">key_original_field_net_op_</string>
+    <string name="key_original_field_net_op_1" translatable="false">key_original_field_net_op_1</string>
+    <string name="key_original_field_net_op_2" translatable="false">key_original_field_net_op_2</string>
+    <string name="key_original_field_net_op_3" translatable="false">key_original_field_net_op_3</string>
+
+    <string name="key_original_field_net_op_name_" translatable="false">key_original_field_net_op_name_</string>
+    <string name="key_original_field_net_op_name_1" translatable="false">key_original_field_net_op_name_1</string>
+    <string name="key_original_field_net_op_name_2" translatable="false">key_original_field_net_op_name_2</string>
+    <string name="key_original_field_net_op_name_3" translatable="false">key_original_field_net_op_name_3</string>
+
+
+    <string name="key_original_field_sim_op_" translatable="false">key_original_field_sim_op_</string>
+    <string name="key_original_field_sim_op_1" translatable="false">key_original_field_sim_op_1</string>
+    <string name="key_original_field_sim_op_2" translatable="false">key_original_field_sim_op_2</string>
+    <string name="key_original_field_sim_op_3" translatable="false">key_original_field_sim_op_3</string>
+
+    <string name="key_original_field_sim_op_name_" translatable="false">key_original_field_sim_op_name_</string>
+    <string name="key_original_field_sim_op_name_1" translatable="false">key_original_field_sim_op_name_1</string>
+    <string name="key_original_field_sim_op_name_2" translatable="false">key_original_field_sim_op_name_2</string>
+    <string name="key_original_field_sim_op_name_3" translatable="false">key_original_field_sim_op_name_3</string>
+
+    <string name="key_original_field_imei_slot_" translatable="false">key_original_field_imei_slot_</string>
+    <string name="key_original_field_imei_slot_1" translatable="false">key_original_field_imei_slot_1</string>
+    <string name="key_original_field_imei_slot_2" translatable="false">key_original_field_imei_slot_2</string>
+    <string name="key_original_field_imei_slot_3" translatable="false">key_original_field_imei_slot_3</string>
+
+    <string name="key_original_field_meid_slot_" translatable="false">key_original_field_meid_slot_</string>
+    <string name="key_original_field_meid_slot_1" translatable="false">key_original_field_meid_slot_1</string>
+    <string name="key_original_field_meid_slot_2" translatable="false">key_original_field_meid_slot_2</string>
+    <string name="key_original_field_meid_slot_3" translatable="false">key_original_field_meid_slot_3</string>
+
+    <string name="key_recent_task_blur_mode" translatable="false">key_recent_task_blur_mode</string>
+
+    <string name="key_bg_screen_off_clean_up_delay" translatable="false">key_bg_screen_off_clean_up_delay</string>
+    <string name="key_bg_screen_off_clean_up_skip_audio" translatable="false">key_bg_screen_off_clean_up_skip_audio
+    </string>
+    <string name="key_bg_screen_off_clean_up_skip_notification" translatable="false">
+        key_bg_screen_off_clean_up_skip_notification
+    </string>
+    <string name="key_bg_screen_off_clean_up_skip_recent_task" translatable="false">
+        key_bg_screen_off_clean_up_skip_recent_task
+    </string>
+    <string name="key_bg_screen_off_clean_up_skip_fg" translatable="false">
+        key_bg_screen_off_clean_up_skip_fg
+    </string>
+    <string name="key_bg_restrict_show_notification" translatable="false">
+        key_bg_restrict_show_notification
+    </string>
+
+    <string name="key_clean_task_removal_skip_notification" translatable="false">key_clean_task_removal_skip_notification</string>
+    <string name="key_clean_task_removal_skip_audio" translatable="false">key_clean_task_removal_skip_audio</string>
+    <string name="key_clean_task_removal_skip_vpn" translatable="false">key_clean_task_removal_skip_vpn</string>
+
+    <string name="key_data" translatable="false">key_data</string>
+    <string name="key_data_backup" translatable="false">key_data_backup</string>
+    <string name="key_data_restore" translatable="false">key_data_restore</string>
+    <string name="key_restore_default" translatable="false">key_restore_default</string>
+    <string name="key_feature_toggle" translatable="false">key_feature_toggle</string>
+
+    <string name="key_app_feature_config_start_restrict" translatable="false">key_app_feature_config_start_restrict
+    </string>
+    <string name="key_app_feature_config_bg_restrict" translatable="false">key_app_feature_config_bg_restrict</string>
+    <string name="key_app_feature_config_task_clean_up" translatable="false">key_app_feature_config_task_clean_up
+    </string>
+    <string name="key_app_feature_config_privacy_cheat" translatable="false">key_app_feature_config_privacy_cheat
+    </string>
+    <string name="key_app_feature_config_op_remind" translatable="false">key_app_feature_config_op_remind
+    </string>
+    <string name="key_app_feature_config_screen_on_notification" translatable="false">key_app_feature_config_screen_on_notification
+    </string>
+    <string name="key_app_feature_config_recent_task_blur" translatable="false">
+        key_app_feature_config_recent_task_blur
+    </string>
+    <string name="key_app_feature_config_smart_standby" translatable="false">
+        key_app_feature_config_smart_standby
+    </string>
+    <string name="key_app_feature_config_app_lock" translatable="false">
+        key_app_feature_config_app_lock
+    </string>
+    <string name="key_app_feature_config_smart_freeze" translatable="false">
+        key_app_feature_config_smart_freeze
+    </string>
+    <string name="key_app_feature_config_enable_package_on_launch" translatable="false">
+        key_app_feature_config_enable_package_on_launch
+    </string>
+
+    <string name="key_app_feature_config_app_to_enable" translatable="false">key_app_feature_config_app_to_enable
+    </string>
+    <string name="key_app_feature_config_app_to_disable" translatable="false">key_app_feature_config_app_to_disable
+    </string>
+
+    <string name="key_app_feature_config_ops" translatable="false">key_app_feature_config_ops</string>
+
+    <string name="key_app_feature_config_a_manage" translatable="false">key_app_feature_config_a_manage</string>
+    <string name="key_app_feature_config_r_manage" translatable="false">key_app_feature_config_r_manage</string>
+    <string name="key_app_feature_config_s_manage" translatable="false">key_app_feature_config_s_manage</string>
+    <string name="key_app_feature_config_p_manage" translatable="false">key_app_feature_config_p_manage</string>
+
+    <string name="key_app_feature_config_block_uninstall" translatable="false">key_app_feature_config_block_uninstall</string>
+    <string name="key_app_feature_config_block_clear_data" translatable="false">key_app_feature_config_block_clear_data</string>
+    <string name="key_app_feature_config_block_update" translatable="false">key_app_feature_config_block_update</string>
+
+    <string name="key_app_feature_config_dialog_force_cancelable" translatable="false">key_app_feature_config_dialog_force_cancelable</string>
+
+    <string name="key_app_feature_config_resident" translatable="false">key_app_feature_config_resident</string>
+
+    <string name="key_app_feature_config_redaction_notification" translatable="false">key_app_feature_config_redaction_notification</string>
+    <string name="key_app_feature_config_redaction_notification_title" translatable="false">key_app_feature_config_redaction_notification_title</string>
+    <string name="key_app_feature_config_redaction_notification_text" translatable="false">key_app_feature_config_redaction_notification_text</string>
+
+    <string name="key_strategy" translatable="false">key_strategy</string>
+    <string name="key_new_installed_apps_config" translatable="false">key_new_installed_apps_config</string>
+    <string name="key_new_installed_apps_config_enabled" translatable="false">key_new_installed_apps_config_enabled</string>
+    <string name="key_new_installed_apps_config_notification_enabled" translatable="false">key_new_installed_apps_config_notification_enabled</string>
+    <string name="key_config_template_category" translatable="false">key_config_template_category</string>
+
+    <string name="key_recent_task_exclude_settings" translatable="false">key_recent_task_exclude_settings</string>
+    <string name="key_launch_other_app" translatable="false">key_launch_other_app</string>
+    <string name="key_launch_other_app_allow_list_settings" translatable="false">key_launch_other_app_allow_list_settings</string>
+    <string name="key_sensor_off" translatable="false">key_sensor_off</string>
+    <string name="key_shortcut_block" translatable="false">key_shortcut_block</string>
+
+    <string name="key_app_feature_config_app_info_detailed" translatable="false">key_app_feature_config_app_info_detailed</string>
+
+    <string name="key_smart_freeze_screen_off_clean_up_delay" translatable="false">key_smart_freeze_screen_off_clean_up_delay</string>
+    <string name="key_smart_freeze_screen_off_clean_up" translatable="false">key_smart_freeze_screen_off_clean_up</string>
+    <string name="key_smart_freeze_hide_package_change_event" translatable="false">key_smart_freeze_hide_package_change_event</string>
+    <string name="key_smart_freeze_method" translatable="false">key_smart_freeze_method</string>
+    <string name="key_smart_freeze_enable_on_launch_by_default" translatable="false">key_smart_freeze_enable_on_launch_by_default</string>
+    <string name="key_smart_freeze_dol_tips" translatable="false">key_smart_freeze_dol_tips</string>
+    <string name="key_smart_freeze_tips" translatable="false">key_smart_freeze_tips</string>
+    <string name="key_smart_freeze_create_freeze_all_shortcut" translatable="false">key_smart_freeze_create_freeze_all_shortcut</string>
+
+    <string name="key_smart_standby_stop_service" translatable="false">key_smart_standby_stop_service</string>
+    <string name="key_smart_standby_unbind_service" translatable="false">key_smart_standby_unbind_service</string>
+    <string name="key_smart_standby_set_inactive" translatable="false">key_smart_standby_set_inactive</string>
+    <string name="key_smart_standby_bypass_if_has_n" translatable="false">key_smart_standby_bypass_if_has_n</string>
+    <string name="key_smart_standby_bypass_if_has_visible_windows" translatable="false">key_smart_standby_bypass_if_has_visible_windows</string>
+    <string name="key_smart_standby_block_bg_service_start" translatable="false">key_smart_standby_block_bg_service_start</string>
+
+    <string name="key_enable_toast_info" translatable="false">key_enable_toast_info</string>
+    <string name="key_enable_nr_n" translatable="false">key_enable_nr_n</string>
+    <string name="key_enable_nr_t" translatable="false">key_enable_nr_t</string>
+    <string name="key_enable_nr_clip" translatable="false">key_enable_nr_clip</string>
+    <string name="key_nr_apps" translatable="false">key_nr_apps</string>
+    <string name="key_persist_all_apps" translatable="false">key_persist_all_apps</string>
+
+    <string name="module_locker_key_re_verify_on_app_switch" translatable="false">key_re_verify_on_app_switch</string>
+    <string name="module_locker_key_re_verify_on_screen_off" translatable="false">key_re_verify_on_screen_off</string>
+    <string name="module_locker_key_re_verify_on_task_removed" translatable="false">key_re_verify_on_task_removed</string>
+    <string name="module_locker_key_white_list_components" translatable="false">module_locker_key_white_list_components</string>
+    <string name="module_locker_key_verify_method" translatable="false">module_locker_key_verify_method</string>
+    <string name="module_locker_key_verify_method_custom_pattern" translatable="false">module_locker_key_verify_method_custom_pattern</string>
+    <string name="module_locker_key_verify_method_custom_pattern_hide_line" translatable="false">module_locker_key_verify_method_custom_pattern_hide_line</string>
+    <string name="module_locker_key_verify_method_custom_pin" translatable="false">module_locker_key_verify_method_custom_pin</string>
+    <string name="module_locker_key_verify_method_custom_time" translatable="false">module_locker_key_verify_method_custom_time</string>
+    <string name="module_locker_key_custom_hint" translatable="false">module_locker_key_custom_hint</string>
+
+    <string name="module_push_message_delegate_pref_category_wechat" translatable="false">pref_category_wechat</string>
+    <string name="module_push_message_delegate_pref_key_wechat" translatable="false">pref_key_wechat</string>
+
+    <string name="module_push_message_delegate_pref_key_wechat_sound" translatable="false">pref_key_wechat_sound</string>
+    <string name="module_push_message_delegate_pref_key_wechat_vibrate" translatable="false">pref_key_wechat_vibrate</string>
+    <string name="module_push_message_delegate_pref_key_wechat_content" translatable="false">pref_key_wechat_content</string>
+    <string name="module_push_message_delegate_pref_key_wechat_mock" translatable="false">pref_key_wechat_mock</string>
+    <string name="module_push_message_delegate_pref_key_wechat_start_app" translatable="false">pref_key_wechat_start_app</string>
+    <string name="module_push_message_delegate_pref_key_wechat_skip_if_running" translatable="false">pref_key_wechat_skip_if_running</string>
+
+    <string name="module_profile_pref_key_rule_engine_automation" translatable="false">
+        module_profile_pref_key_rule_engine_automation
+    </string>
+
+    <string name="module_profile_pref_key_rule_engine_push" translatable="false">
+        module_profile_pref_key_rule_engine_push
+    </string>
+
+    <string name="module_profile_pref_key_rule_engine_from_shortcut" translatable="false">
+        module_profile_pref_key_rule_engine_from_shortcut
+    </string>
+
+    <string name="module_profile_pref_key_rule_engine_custom_su" translatable="false">
+        module_profile_pref_key_rule_engine_custom_su
+    </string>
+
+    <string name="module_profile_pref_key_rule_engine_date_time" translatable="false">
+        module_profile_pref_key_rule_engine_date_time
+    </string>
+
+    <string name="module_profile_pref_key_rule_engine_su" translatable="false">
+        module_profile_pref_key_rule_engine_su
+    </string>
+
+    <string name="module_profile_pref_key_rule_engine_danmu" translatable="false">
+        module_profile_pref_key_rule_engine_danmu
+    </string>
+</resources>

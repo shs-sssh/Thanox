@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="scope">
+        <item>android</item>
+    </string-array>
+
+    <string-array name="process_manage_categories">
+        <item>@string/running_process_running</item>
+        <item>@string/running_process_background</item>
+        <item>@string/running_process_all</item>
+    </string-array>
+
+    <string-array name="swipe_refresh_colors">
+        <item>@color/md_amber_500</item>
+        <item>@color/md_lime_500</item>
+        <item>@color/md_green_500</item>
+        <item>@color/md_red_500</item>
+    </string-array>
+
+    <string-array name="smart_freeze_screen_off_clean_delay_entry">
+        <item>No</item>
+        <item>1 min</item>
+        <item>2 min</item>
+        <item>3 min</item>
+        <item>5 min</item>
+        <item>8 min</item>
+        <item>10 min</item>
+        <item>20 min</item>
+        <item>60 min</item>
+    </string-array>
+
+    <string-array name="smart_freeze__screen_off_clean_delay_value">
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+        <item>3</item>
+        <item>5</item>
+        <item>8</item>
+        <item>10</item>
+        <item>20</item>
+        <item>60</item>
+    </string-array>
+
+
+    <string-array name="launch_other_app_options">
+        <item>@string/launch_other_app_options_allow</item>
+        <item>@string/launch_other_app_options_ask</item>
+        <item>@string/launch_other_app_options_ignore</item>
+        <item>@string/launch_other_app_options_allow_listed</item>
+    </string-array>
+
+    <string-array name="launch_other_app_options_values">
+        <item>0</item>
+        <item>1</item>
+        <item>-1</item>
+        <item>2</item>
+    </string-array>
+
+    <string-array name="sensor_off_options">
+        <item>@string/sensor_off_default</item>
+        <item>@string/sensor_off_on_start</item>
+        <item>@string/sensor_off_always</item>
+    </string-array>
+
+    <string-array name="sensor_off_options_values">
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+    </string-array>
+
+    <string-array name="recent_task_exclude_entry_default_include_exclude">
+        <item>@string/pre_entry_exclude_recent_task_default</item>
+        <item>@string/pre_entry_exclude_recent_task_include</item>
+        <item>@string/pre_entry_exclude_recent_task_exclude</item>
+    </string-array>
+
+    <string-array name="recent_task_exclude_entry_default_exclude">
+        <item>@string/pre_entry_exclude_recent_task_default</item>
+        <item>@string/pre_entry_exclude_recent_task_exclude</item>
+    </string-array>
+
+    <string-array name="recent_task_exclude_value_default_include_exclude">
+        <item>0</item>
+        <item>1</item>
+        <item>-1</item>
+    </string-array>
+
+    <string-array name="recent_task_exclude_value_default_exclude">
+        <item>0</item>
+        <item>-1</item>
+    </string-array>
+
+    <string-array name="start_record_chart_categories">
+        <item>@string/start_record_blocked</item>
+        <item>@string/start_record_allowed</item>
+        <item>@string/start_record_merged</item>
+    </string-array>
+
+    <string-array name="nav_footer_tips">
+        <item>Thanox可以无限免费试用。先试用，觉得可用、满意再购买高级功能~</item>
+        <item>Magisk补丁和Xposed补丁只能选一个，不能同时使用，否则会出现🐛</item>
+        <item>使用之前多读读文档指南，通常能解决后面遇到的90%的问题💡</item>
+        <item>除非你在情景模式中使用了su API，否则Thanox无需保持后台即可工作！</item>
+        <item>你可以通过应用管理，创建应用集，对你的应用进行分类</item>
+        <item>应用耗电通常是由于消耗CPU，持有唤醒锁，频繁的网络请求，Wifi，蓝牙扫描</item>
+        <item>微信等常用应用不建议开启乖巧模式，否则可能会收不到消息💩</item>
+        <item>Thanox内置一些实验功能，例如：应用双开，非root模式，这些功能还尚在开发测试</item>
+        <item>Thanox的80%代码开源在github/thanox上</item>
+        <item>Thanox部分UI使用了Google最新推出的Jetpack Compose进行开发🎉</item>
+        <item>Thanox = Thanos + Xposed，后来又支持了Magisk补丁模式（实验性）🧪</item>
+    </string-array>
+</resources>

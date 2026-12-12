@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="common_swipe_refresh_colors">
+        <item>@color/md_amber_500</item>
+        <item>@color/md_lime_500</item>
+        <item>@color/md_green_500</item>
+        <item>@color/md_red_500</item>
+    </string-array>
+
+    <string-array name="themes_value">
+        <item>Light</item>
+        <item>LightIndigo</item>
+        <item>LightRed</item>
+        <item>LightGreen</item>
+        <item>LightAmber</item>
+        <item>LightBlack</item>
+        <item>LightOppo</item>
+        <item>LightPink</item>
+        <item>Dark</item>
+        <item>DarkIndigo</item>
+        <item>DarkRed</item>
+        <item>DarkAmber</item>
+        <item>DarkGrey</item>
+        <item>Auto</item>
+        <item>MD3</item>
+    </string-array>
+</resources>
