@@ -790,7 +790,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                     }
             }
             log(Log.INFO, "Background process-start hooks installed: ${methods.size}")
-        }.onFailure { log(Log.WARN, "Background process-start hook unavailable: $it") }
+        }.onFailure { log(Log.WARN, "Background process-start hook unavailable: $it"); throw it }
     }
 
     private fun hasEnabledAccessibilityService(context: Context, packageName: String): Boolean {
