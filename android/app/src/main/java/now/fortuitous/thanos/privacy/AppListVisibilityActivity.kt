@@ -80,6 +80,7 @@ class AppListVisibilityActivity : ComponentActivity() {
                 AppListVisibilityStore.importConfig(this, json)
             }.onSuccess {
                 Toast.makeText(this, "配置已导入并同步", Toast.LENGTH_SHORT).show()
+                recreate()
             }.onFailure {
                 Toast.makeText(this, "导入失败：${it.message}", Toast.LENGTH_LONG).show()
             }
@@ -335,7 +336,7 @@ private fun AppListVisibilityScreen(
             config = config,
             onDismiss = { selectedCaller = null },
             onSave = { updated ->
-                val next = AppVisibilityConfig(
+                val next = config.copy(
                     templates = LinkedHashMap(config.templates),
                     scope = LinkedHashMap(config.scope)
                 )
@@ -353,7 +354,7 @@ private fun AppListVisibilityScreen(
             config = config,
             onDismiss = { selectedTemplate = null },
             onSave = { templateName, template, applied ->
-                val next = AppVisibilityConfig(
+                val next = config.copy(
                     templates = LinkedHashMap(config.templates),
                     scope = LinkedHashMap(config.scope.mapValues { (_, value) ->
                         value.copy(
@@ -557,12 +558,22 @@ private fun TemplateEditDialog(
     }
     var targetDialog by remember { mutableStateOf(false) }
     var appliedDialog by remember { mutableStateOf(false) }
+    var duplicateName by remember(name) { mutableStateOf(false) }
+    var confirmDelete by remember(name) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isNew) "新建模板" else "编辑模板") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = templateName, onValueChange = { templateName = it }, label = { Text("模板名称") }, singleLine = true)
+                OutlinedTextField(
+                    value = templateName,
+                    onValueChange = { templateName = it; duplicateName = false },
+                    label = { Text("模板名称") },
+                    singleLine = true
+                )
+                if (duplicateName) {
+                    Text("模板名称已存在", color = MaterialTheme.colorScheme.error)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = !whitelist,
@@ -583,19 +594,36 @@ private fun TemplateEditDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                val resultName = templateName.trim()
-                if (resultName.isNotBlank()) {
-                    onSave(resultName, AppVisibilityTemplate(whitelist, targets.toMutableSet()), applied.toSet())
+                val resultName = templateName.trim().ifBlank { if (isNew) "" else name }
+                if (resultName.isBlank()) return@TextButton
+                if (resultName != name && config.templates.containsKey(resultName)) {
+                    duplicateName = true
+                    return@TextButton
                 }
+                onSave(resultName, AppVisibilityTemplate(whitelist, targets.toMutableSet()), applied.toSet())
             }) { Text("保存") }
         },
         dismissButton = {
             Row {
-                if (!isNew) TextButton(onClick = { onSave(null, AppVisibilityTemplate(), emptySet()) }) { Text("删除") }
+                if (!isNew) TextButton(onClick = { confirmDelete = true }) { Text("删除") }
                 TextButton(onClick = onDismiss) { Text("取消") }
             }
         }
     )
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除模板") },
+            text = { Text("删除模板后，所有应用上的该模板关联也会移除。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onSave(null, AppVisibilityTemplate(), emptySet())
+                }) { Text("删除") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } }
+        )
+    }
     if (targetDialog) {
         AppCheckListDialog(
             title = if (whitelist) "白名单目标应用" else "黑名单目标应用",
