@@ -179,7 +179,8 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                     } else {
                         val template = config.templates[editingName]
                         if (template == null) {
-                            selectedTemplate = null
+                            Text("模板不存在")
+                            TextButton(onClick = { selectedTemplate = null }) { Text("返回模板列表") }
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(onClick = { selectedTemplate = null }) { Text("返回模板") }
