@@ -1,3 +1,9 @@
+@file:OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class
+)
+
 package com.shellsin.applistvisibility
 
 import android.app.AppOpsManager
@@ -6,38 +12,58 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal data class HomeApp(
     val packageName: String,
@@ -49,42 +75,52 @@ internal data class HomeApp(
 internal enum class AppListFilter(val title: String) {
     THIRD_PARTY("第三方应用"),
     SYSTEM("系统应用"),
-    ALL("全部")
+    ALL("全部应用")
 }
 
-@Composable
-internal fun AppTypeTabs(
-    selected: AppListFilter,
-    thirdPartyCount: Int,
-    systemCount: Int,
-    allCount: Int,
-    onSelected: (AppListFilter) -> Unit
-) {
-    val counts = listOf(thirdPartyCount, systemCount, allCount)
-    TabRow(selectedTabIndex = selected.ordinal) {
-        AppListFilter.entries.forEachIndexed { index, filter ->
-            Tab(
-                selected = selected == filter,
-                onClick = { onSelected(filter) },
-                text = { Text("${filter.title} (${counts[index]})") }
-            )
-        }
-    }
+private enum class AppSort(val title: String) {
+    NAME("应用名称"),
+    PACKAGE("包名"),
+    TYPE("应用类型")
 }
 
 internal enum class FeatureEntry(val icon: String, val title: String, val summary: String) {
-    BACKGROUND_START("🚀", "后台启动", "控制应用从后台发起活动、广播和服务启动"),
-    BACKGROUND_RUNNING("🌙", "后台运行", "息屏后按规则清理后台应用并保留指定应用"),
+    BACKGROUND_START("🚀", "后台启动", "管理应用从后台发起活动、广播和服务启动"),
+    BACKGROUND_RUNNING("🌙", "后台运行", "设置息屏清理规则和后台保留名单"),
     TASK_CLEANUP("🧹", "任务清理", "从最近任务移除应用后执行清理"),
     PERMISSIONS("🔐", "权限管理", "按应用管理 AppOps 权限模式"),
-    SMART_STANDBY("🐾", "乖巧模式", "应用进入后台时执行服务和待机规则"),
-    WAKE_LOCK("⏱️", "唤醒拦截", "按应用、标签和标志位管理唤醒锁"),
+    SMART_STANDBY("🐾", "乖巧模式", "管理应用进入后台后的服务和待机规则"),
+    WAKE_LOCK("⏱", "唤醒拦截", "按应用、标签和标志位管理唤醒锁"),
     SHORTCUTS("🧼", "净化快捷方式", "按标签规则清理应用动态快捷方式"),
-    SENSORS("📡", "关闭传感器", "按应用设置启动前六秒或始终拦截"),
-    PRIVACY("🕶️", "隐匿", "按应用套用设备与 SIM 身份字段配置"),
-    APP_VISIBILITY("🙈", "隐藏应用列表", "管理其他应用可见的应用列表"),
-    ALL_APPS("📱", "查看全部应用", "查看已安装应用并打开应用信息或启动应用")
+    SENSORS("📡", "关闭传感器", "按应用设置传感器拦截模式"),
+    PRIVACY("🕶", "隐匿", "按应用管理设备与 SIM 身份字段"),
+    APP_VISIBILITY("🙈", "隐藏应用列表", "管理其他应用能够看到的应用"),
+    ALL_APPS("📱", "查看全部应用", "查看已安装应用和应用信息")
 }
+
+private data class HomeFeatureGroup(val title: String, val entries: List<FeatureEntry>)
+
+private val homeFeatureGroups = listOf(
+    HomeFeatureGroup(
+        "效率增强",
+        listOf(
+            FeatureEntry.BACKGROUND_START,
+            FeatureEntry.BACKGROUND_RUNNING,
+            FeatureEntry.TASK_CLEANUP,
+            FeatureEntry.SMART_STANDBY
+        )
+    ),
+    HomeFeatureGroup(
+        "隐私安全",
+        listOf(
+            FeatureEntry.PERMISSIONS,
+            FeatureEntry.PRIVACY,
+            FeatureEntry.SENSORS,
+            FeatureEntry.WAKE_LOCK
+        )
+    ),
+    HomeFeatureGroup("扩展功能", listOf(FeatureEntry.SHORTCUTS))
+)
 
 @Composable
 internal fun ThanoxHome() {
@@ -100,28 +136,51 @@ internal fun ThanoxHome() {
 
 @Composable
 private fun HomeMenu(onSelect: (FeatureEntry) -> Unit) {
-    Scaffold { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text("Thanox", style = MaterialTheme.typography.headlineMedium)
-            Text("系统功能管理", style = MaterialTheme.typography.bodyMedium)
-            FeatureStatusCard()
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(FeatureEntry.entries) { item ->
-                    Card(modifier = Modifier.fillMaxWidth().clickable { onSelect(item) }) {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.icon, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(end = 14.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(item.title, style = MaterialTheme.typography.titleMedium)
-                                Text(item.summary, style = MaterialTheme.typography.bodySmall)
-                            }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            DrawerSettingsContent(
+                onSelect = { entry ->
+                    scope.launch { drawerState.close() }
+                    onSelect(entry)
+                }
+            )
+        }
+    ) {
+        Scaffold(
+            topBar = {
+                LargeTopAppBar(
+                    title = {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text("Thanox", fontWeight = FontWeight.SemiBold)
+                            Text("系统管理", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    }
+                    },
+                    navigationIcon = {
+                        TextButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Text("☰", style = MaterialTheme.typography.headlineSmall)
+                        }
+                    },
+                    actions = { HomeStatusBadge() }
+                )
+            }
+        ) { padding ->
+            Column(
+                Modifier.fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 28.dp)
+            ) {
+                FeatureStatusCard(Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                homeFeatureGroups.forEach { group ->
+                    HomeFeatureGroupView(group = group, onSelect = onSelect)
                 }
             }
         }
@@ -129,7 +188,31 @@ private fun HomeMenu(onSelect: (FeatureEntry) -> Unit) {
 }
 
 @Composable
-private fun FeatureStatusCard() {
+private fun HomeStatusBadge() {
+    val context = LocalContext.current
+    var running by remember { mutableStateOf(ConfigStore.isHookActive(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            running = ConfigStore.isHookActive(context)
+            delay(2_000L)
+        }
+    }
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (running) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier.padding(end = 12.dp)
+    ) {
+        Text(
+            if (running) "运行中" else "未激活",
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.labelMedium
+        )
+    }
+}
+
+@Composable
+private fun FeatureStatusCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var serviceConnected by remember { mutableStateOf(ThanoxRemoteConfig.isConnected()) }
     var systemServerHook by remember { mutableStateOf(ConfigStore.isHookActive(context)) }
@@ -146,26 +229,245 @@ private fun FeatureStatusCard() {
         }
     }
 
-    val ready = serviceConnected && systemServerHook
-    Card(Modifier.fillMaxWidth()) {
+    Card(modifier.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Text("运行状态", style = MaterialTheme.typography.titleMedium)
-            Text(
-                if (ready) "核心链路正常：管理服务已连接，system_server 已报告 Hook 安装完成"
-                else "尚未确认完整运行：请检查 LSPosed 激活状态和 system_server 注入",
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-            )
-            Text("LSPosed 管理服务：${if (serviceConnected) "已连接" else "未连接"}", style = MaterialTheme.typography.bodySmall)
-            Text("system_server Hook：${if (systemServerHook) "已报告加载" else "未报告加载"}", style = MaterialTheme.typography.bodySmall)
-            Text("应用可见性过滤计数：$filteredCount", style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("设备运行状态", style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (serviceConnected && systemServerHook)
+                        MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.errorContainer
+                ) {
+                    Text(
+                        if (serviceConnected && systemServerHook) "正常" else "异常或未确认",
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatusLine("LSPosed", if (serviceConnected) "已连接" else "未连接")
+                StatusLine("system_server", if (systemServerHook) "已加载" else "未确认")
+            }
+            Text("应用列表过滤：$filteredCount 次", style = MaterialTheme.typography.bodySmall)
             if (statusMessage.isNotBlank()) {
-                Text(statusMessage, style = MaterialTheme.typography.bodySmall)
+                Text(statusMessage, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+}
+
+@Composable
+private fun StatusLine(title: String, value: String) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Row(Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.labelSmall)
+            Spacer(Modifier.width(6.dp))
+            Text(value, style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun HomeFeatureGroupView(
+    group: HomeFeatureGroup,
+    onSelect: (FeatureEntry) -> Unit
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 18.dp).padding(horizontal = 8.dp)
+    ) {
+        Text(
+            group.title,
+            modifier = Modifier.padding(start = 8.dp),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.Start,
+            verticalArrangement = Arrangement.spacedBy(0.dp)
+        ) {
+            group.entries.forEach { entry ->
+                HomeFeatureTile(entry = entry, onClick = { onSelect(entry) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeFeatureTile(entry: FeatureEntry, onClick: () -> Unit) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val tint = featureTint(entry)
+    androidx.compose.foundation.layout.Box {
+        Row(
+            modifier = Modifier
+                .padding(7.dp)
+                .width(158.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(tint.copy(alpha = 0.10f))
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = { menuExpanded = true }
+                )
+                .padding(horizontal = 11.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier.size(34.dp),
+                shape = CircleShape,
+                color = tint
+            ) {
+                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                    Text(entry.icon, style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            Spacer(Modifier.width(9.dp))
+            Text(
+                entry.title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+            DropdownMenuItem(
+                text = { Text("打开功能") },
+                onClick = {
+                    menuExpanded = false
+                    onClick()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("功能设置") },
+                onClick = {
+                    menuExpanded = false
+                    onClick()
+                }
+            )
+        }
+    }
+}
+
+private fun featureTint(entry: FeatureEntry): Color = when (entry) {
+    FeatureEntry.BACKGROUND_START -> Color(0xFFEF5350)
+    FeatureEntry.BACKGROUND_RUNNING -> Color(0xFF42A5F5)
+    FeatureEntry.TASK_CLEANUP -> Color(0xFF66BB6A)
+    FeatureEntry.PERMISSIONS -> Color(0xFF7E57C2)
+    FeatureEntry.SMART_STANDBY -> Color(0xFF26A69A)
+    FeatureEntry.WAKE_LOCK -> Color(0xFFFFA726)
+    FeatureEntry.SHORTCUTS -> Color(0xFF8D6E63)
+    FeatureEntry.SENSORS -> Color(0xFF29B6F6)
+    FeatureEntry.PRIVACY -> Color(0xFFAB47BC)
+    FeatureEntry.APP_VISIBILITY -> Color(0xFF5C6BC0)
+    FeatureEntry.ALL_APPS -> Color(0xFF78909C)
+}
+
+@Composable
+private fun DrawerSettingsContent(onSelect: (FeatureEntry) -> Unit) {
+    Column(
+        Modifier.fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 28.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Thanox", style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold)
+            Text("设置", style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        HorizontalDivider()
+        DrawerSection("常规")
+        DrawerPreference("📱", "查看全部应用", "应用列表、启动和应用信息") {
+            onSelect(FeatureEntry.ALL_APPS)
+        }
+        DrawerPreference("🙈", "隐藏应用列表", "管理其他应用能够看到的应用") {
+            onSelect(FeatureEntry.APP_VISIBILITY)
+        }
+        DrawerSection("功能设置")
+        DrawerPreference("🚀", "后台启动", "后台启动规则与应用名单") {
+            onSelect(FeatureEntry.BACKGROUND_START)
+        }
+        DrawerPreference("🌙", "后台运行", "息屏策略和保留名单") {
+            onSelect(FeatureEntry.BACKGROUND_RUNNING)
+        }
+        DrawerPreference("🧹", "任务清理", "最近任务移除后的处理规则") {
+            onSelect(FeatureEntry.TASK_CLEANUP)
+        }
+        DrawerPreference("🔐", "权限管理", "应用 AppOps 权限模式") {
+            onSelect(FeatureEntry.PERMISSIONS)
+        }
+        DrawerPreference("🐾", "乖巧模式", "后台服务和待机控制") {
+            onSelect(FeatureEntry.SMART_STANDBY)
+        }
+        DrawerPreference("⏱", "唤醒拦截", "唤醒锁标签规则") {
+            onSelect(FeatureEntry.WAKE_LOCK)
+        }
+        DrawerPreference("🧼", "净化快捷方式", "快捷方式标签过滤规则") {
+            onSelect(FeatureEntry.SHORTCUTS)
+        }
+        DrawerPreference("📡", "关闭传感器", "传感器拦截模式") {
+            onSelect(FeatureEntry.SENSORS)
+        }
+        DrawerPreference("🕶", "隐匿", "设备与 SIM 身份字段") {
+            onSelect(FeatureEntry.PRIVACY)
+        }
+        DrawerSection("关于")
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+            Text("Thanox 独立功能版", style = MaterialTheme.typography.bodyMedium)
+            Text("设置与导航沿用原版 Thanox 的侧边布局",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun DrawerSection(title: String) {
+    Text(
+        title,
+        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 18.dp, bottom = 6.dp),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary
+    )
+}
+
+@Composable
+private fun DrawerPreference(
+    icon: String,
+    title: String,
+    summary: String,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(icon, style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.width(38.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(summary, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("›", style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -177,13 +479,18 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
     var search by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var appFilter by remember { mutableStateOf(AppListFilter.THIRD_PARTY) }
+    var sortBy by remember { mutableStateOf(AppSort.NAME) }
+    var sortReverse by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var showGlobalSettings by remember { mutableStateOf(false) }
     var selectedApp by remember { mutableStateOf<HomeApp?>(null) }
+    var selectedForBatch by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     fun persist(next: ThanoxFeatureConfig) {
         runCatching {
             ThanoxFeatureConfigStore.save(context, next)
             config = next
-            message = "配置已保存并同步"
+            message = "配置已保存"
         }.onFailure { message = "保存失败：${it.message}" }
     }
 
@@ -205,6 +512,64 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
             .onFailure { message = "读取应用列表失败：${it.message}" }
     }
 
+    fun isPackageEnabled(pkg: String): Boolean = when (entry) {
+        FeatureEntry.BACKGROUND_START -> pkg !in config.backgroundStartBlocked &&
+            "${apps.firstOrNull { it.packageName == pkg }?.uid?.div(100_000) ?: 0}:$pkg" !in config.backgroundStartBlocked
+        FeatureEntry.BACKGROUND_RUNNING -> pkg in config.backgroundRunningKeep
+        FeatureEntry.TASK_CLEANUP -> pkg in config.taskCleanupPackages
+        FeatureEntry.PERMISSIONS -> pkg in config.appOps
+        FeatureEntry.SMART_STANDBY -> pkg in config.smartStandbyPackages
+        FeatureEntry.WAKE_LOCK -> pkg in config.wakeLockRules
+        FeatureEntry.SHORTCUTS -> pkg in config.shortcutPackages
+        FeatureEntry.SENSORS -> (config.sensorModes[pkg] ?: FeaturePolicyEngine.SensorMode.DEFAULT.value) != FeaturePolicyEngine.SensorMode.DEFAULT.value
+        FeatureEntry.PRIVACY -> pkg in config.identityProfileByPackage
+        else -> false
+    }
+
+    fun setPackageEnabled(pkg: String, enabled: Boolean) {
+        val next = when (entry) {
+            FeatureEntry.BACKGROUND_START -> config.copy(
+                backgroundStartBlocked = if (enabled) config.backgroundStartBlocked - pkg else config.backgroundStartBlocked + pkg,
+                backgroundStartAllowed = if (enabled) config.backgroundStartAllowed + pkg else config.backgroundStartAllowed - pkg
+            )
+            FeatureEntry.BACKGROUND_RUNNING -> config.copy(
+                backgroundRunningKeep = if (enabled) config.backgroundRunningKeep + pkg else config.backgroundRunningKeep - pkg
+            )
+            FeatureEntry.TASK_CLEANUP -> config.copy(
+                taskCleanupPackages = if (enabled) config.taskCleanupPackages + pkg else config.taskCleanupPackages - pkg
+            )
+            FeatureEntry.PERMISSIONS -> config.copy(
+                appOps = if (enabled) config.appOps + (pkg to config.appOps[pkg].orEmpty()) else config.appOps - pkg
+            )
+            FeatureEntry.SMART_STANDBY -> config.copy(
+                smartStandbyPackages = if (enabled) config.smartStandbyPackages + pkg else config.smartStandbyPackages - pkg
+            )
+            FeatureEntry.WAKE_LOCK -> config.copy(
+                wakeLockRules = if (enabled) config.wakeLockRules + (pkg to config.wakeLockRules[pkg].orEmpty()) else config.wakeLockRules - pkg
+            )
+            FeatureEntry.SHORTCUTS -> config.copy(
+                shortcutPackages = if (enabled) config.shortcutPackages + pkg else config.shortcutPackages - pkg
+            )
+            FeatureEntry.SENSORS -> config.copy(
+                sensorModes = if (enabled) config.sensorModes + (pkg to FeaturePolicyEngine.SensorMode.ALWAYS.value) else config.sensorModes - pkg
+            )
+            FeatureEntry.PRIVACY -> {
+                val profiles = if (config.identityProfiles.any { it.id == "default" }) config.identityProfiles
+                    else config.identityProfiles + IdentityProfile("default", "默认隐匿配置", emptyMap())
+                config.copy(
+                    identityProfiles = profiles,
+                    identityProfileByPackage = if (enabled) config.identityProfileByPackage + (pkg to "default")
+                        else config.identityProfileByPackage - pkg
+                )
+            }
+            else -> config
+        }
+        persist(next)
+        if (enabled && entry in listOf(FeatureEntry.SENSORS, FeatureEntry.PRIVACY, FeatureEntry.SMART_STANDBY)) {
+            ThanoxRemoteConfig.requestScope(pkg) { _, result -> message = result }
+        }
+    }
+
     if (selectedApp != null) {
         AppFeatureDetailScreen(
             entry = entry,
@@ -214,6 +579,27 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
             onBack = { selectedApp = null }
         )
         return
+    }
+
+    if (showGlobalSettings) {
+        FeatureGlobalSettingsScreen(entry, config, ::persist, onBack = { showGlobalSettings = false })
+        return
+    }
+
+    val visibleApps = apps.filter { app ->
+        val matchesType = when (appFilter) {
+            AppListFilter.THIRD_PARTY -> !app.system
+            AppListFilter.SYSTEM -> app.system
+            AppListFilter.ALL -> true
+        }
+        matchesType && (search.isBlank() || app.label.contains(search, true) || app.packageName.contains(search, true))
+    }.let { filtered ->
+        val sorted = when (sortBy) {
+            AppSort.NAME -> filtered.sortedBy { it.label.lowercase() }
+            AppSort.PACKAGE -> filtered.sortedBy { it.packageName.lowercase() }
+            AppSort.TYPE -> filtered.sortedBy { it.system }
+        }
+        if (sortReverse) sorted.reversed() else sorted
     }
 
     val enabled = when (entry) {
@@ -229,136 +615,308 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         else -> false
     }
 
-    fun setEnabled(value: Boolean) {
-        persist(when (entry) {
-            FeatureEntry.BACKGROUND_START -> config.copy(backgroundStartEnabled = value)
-            FeatureEntry.BACKGROUND_RUNNING -> config.copy(backgroundRunningEnabled = value)
-            FeatureEntry.TASK_CLEANUP -> config.copy(taskCleanupEnabled = value)
-            FeatureEntry.PERMISSIONS -> config.copy(appOpsEnabled = value)
-            FeatureEntry.SMART_STANDBY -> config.copy(smartStandbyEnabled = value)
-            FeatureEntry.WAKE_LOCK -> config.copy(wakeLockEnabled = value)
-            FeatureEntry.SHORTCUTS -> config.copy(shortcutCleanerEnabled = value)
-            FeatureEntry.SENSORS -> config.copy(sensorOffEnabled = value)
-            FeatureEntry.PRIVACY -> config.copy(privacyEnabled = value)
-            else -> config
-        })
-    }
-
-    val thirdPartyCount = apps.count { !it.system }
-    val systemCount = apps.size - thirdPartyCount
-    val visibleApps = apps.filter { app ->
-        val matchesType = when (appFilter) {
-            AppListFilter.THIRD_PARTY -> !app.system
-            AppListFilter.SYSTEM -> app.system
-            AppListFilter.ALL -> true
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(entry.title) },
+                navigationIcon = { TextButton(onClick = onBack) { Text("‹") } },
+                actions = {
+                    TextButton(onClick = { showSearch = !showSearch }) { Text("⌕") }
+                    TextButton(onClick = { showGlobalSettings = true }) { Text("⚙") }
+                }
+            )
         }
-        matchesType && (app.label.contains(search, true) || app.packageName.contains(search, true))
-    }
-
-    Scaffold { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onBack) { Text("返回") }
-                Text(entry.title, style = MaterialTheme.typography.headlineSmall)
-            }
-            Text(entry.summary, style = MaterialTheme.typography.bodySmall)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("全局开关")
-                    Text(if (enabled) "已启用" else "已关闭", style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(checked = enabled, onCheckedChange = ::setEnabled)
-            }
-
-            when (entry) {
-                FeatureEntry.BACKGROUND_START -> Text(
-                    "默认策略：所有应用默认允许。只有在应用详情中明确设为“拦截”的应用才会被拦截。",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                FeatureEntry.BACKGROUND_RUNNING -> {
-                    Text("未加入保留名单的普通应用会在息屏延迟后进入清理判断。")
-                    Text("息屏延迟：${config.backgroundRunningDelayMs / 1000} 秒")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { persist(config.copy(backgroundRunningDelayMs = 10_000)) }) { Text("10 秒") }
-                        TextButton(onClick = { persist(config.copy(backgroundRunningDelayMs = 30_000)) }) { Text("30 秒") }
-                        TextButton(onClick = { persist(config.copy(backgroundRunningDelayMs = 60_000)) }) { Text("60 秒") }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FeatureSwitchBar(
+                entry = entry,
+                checked = enabled,
+                onCheckedChange = { value ->
+                    val next = when (entry) {
+                        FeatureEntry.BACKGROUND_START -> config.copy(backgroundStartEnabled = value)
+                        FeatureEntry.BACKGROUND_RUNNING -> config.copy(backgroundRunningEnabled = value)
+                        FeatureEntry.TASK_CLEANUP -> config.copy(taskCleanupEnabled = value)
+                        FeatureEntry.PERMISSIONS -> config.copy(appOpsEnabled = value)
+                        FeatureEntry.SMART_STANDBY -> config.copy(smartStandbyEnabled = value)
+                        FeatureEntry.WAKE_LOCK -> config.copy(wakeLockEnabled = value)
+                        FeatureEntry.SHORTCUTS -> config.copy(shortcutCleanerEnabled = value)
+                        FeatureEntry.SENSORS -> config.copy(sensorOffEnabled = value)
+                        FeatureEntry.PRIVACY -> config.copy(privacyEnabled = value)
+                        else -> config
                     }
-                    SkipOption("跳过前台应用", config.skipForeground) { persist(config.copy(skipForeground = it)) }
-                    SkipOption("跳过有音频焦点的应用", config.skipAudioFocus) { persist(config.copy(skipAudioFocus = it)) }
-                    SkipOption("跳过有通知的应用", config.skipNotifications) { persist(config.copy(skipNotifications = it)) }
-                    SkipOption("跳过最近任务中的应用", config.skipRecentTasks) { persist(config.copy(skipRecentTasks = it)) }
-                }
-                FeatureEntry.TASK_CLEANUP -> {
-                    Text("只处理在应用详情中启用任务清理的应用。")
-                    SkipOption("跳过有通知的应用", config.taskSkipNotifications) { persist(config.copy(taskSkipNotifications = it)) }
-                    SkipOption("跳过有音频焦点的应用", config.taskSkipAudioFocus) { persist(config.copy(taskSkipAudioFocus = it)) }
-                    SkipOption("跳过 VPN 应用", config.taskSkipVpn) { persist(config.copy(taskSkipVpn = it)) }
-                }
-                FeatureEntry.PERMISSIONS -> Text(
-                    "进入应用详情后，选择该应用声明的 AppOps 操作项，再设置允许、忽略、拒绝、默认或仅前台模式。"
+                    persist(next)
+                },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+
+            if (showSearch) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    label = { Text("搜索应用名称或包名") },
+                    singleLine = true
                 )
-                FeatureEntry.SMART_STANDBY -> {
-                    Text("选择需要进入乖巧模式的应用，再设置后台服务处理方式。")
-                    SkipOption("停止后台服务", config.standbyStopServices) { persist(config.copy(standbyStopServices = it)) }
-                    SkipOption("解绑服务连接（有兼容性风险）", config.standbyUnbindServices) { persist(config.copy(standbyUnbindServices = it)) }
-                    SkipOption("标记为非活跃", config.standbyMarkInactive) { persist(config.copy(standbyMarkInactive = it)) }
-                    SkipOption("有通知时跳过", config.standbyBypassNotifications) { persist(config.copy(standbyBypassNotifications = it)) }
-                    SkipOption("有可见窗口时跳过", config.standbyBypassVisibleWindows) { persist(config.copy(standbyBypassVisibleWindows = it)) }
-                    SkipOption("阻止后台服务重启", config.standbyBlockServiceRestart) { persist(config.copy(standbyBlockServiceRestart = it)) }
-                    Text(
-                        "建议先保持“解绑服务连接”关闭。它会影响应用已建立的 ServiceConnection，部分应用可能因此失去后台功能。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-                FeatureEntry.WAKE_LOCK -> Text("进入应用详情添加需要拦截的唤醒锁标签和 flags；同一应用可以分别处理不同标签。")
-                FeatureEntry.SHORTCUTS -> Text("进入应用详情添加精确标签或正则表达式，只匹配动态快捷方式。")
-                FeatureEntry.SENSORS -> Text("进入应用详情选择默认、启动后六秒或始终拦截，并按提示授予对应 Xposed 作用域。")
-                FeatureEntry.PRIVACY -> Text("进入应用详情编辑设备标识、Android ID、电话卡与网络身份字段，并为目标应用申请作用域。")
-                else -> Unit
             }
 
-            OutlinedTextField(
-                value = search,
-                onValueChange = { search = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("搜索应用") },
-                singleLine = true
-            )
-            AppTypeTabs(
-                selected = appFilter,
-                thirdPartyCount = thirdPartyCount,
-                systemCount = systemCount,
-                allCount = apps.size,
-                onSelected = { appFilter = it }
-            )
-            Text("找到 ${visibleApps.size} 个应用", style = MaterialTheme.typography.bodySmall)
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                FilterDropDown(
+                    title = "${appFilter.title}（${apps.count { when(appFilter) { AppListFilter.THIRD_PARTY -> !it.system; AppListFilter.SYSTEM -> it.system; AppListFilter.ALL -> true } }}）",
+                    options = AppListFilter.entries.map { it.title },
+                    onSelected = { value -> appFilter = AppListFilter.entries.first { it.title == value } },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterDropDown(
+                    title = "排序：${sortBy.title}${if (sortReverse) " ↓" else ""}",
+                    options = AppSort.entries.map { it.title },
+                    onSelected = { value -> sortBy = AppSort.entries.first { it.title == value } },
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { sortReverse = !sortReverse }) { Text(if (sortReverse) "↓" else "↑") }
+            }
+
+            if (selectedForBatch.isNotEmpty()) {
+                BatchSelectionBar(
+                    count = selectedForBatch.size,
+                    onSelectAll = { selectedForBatch = visibleApps.map { it.packageName }.toSet() },
+                    onClear = { selectedForBatch = emptySet() },
+                    onEnable = {
+                        selectedForBatch.forEach { setPackageEnabled(it, true) }
+                        selectedForBatch = emptySet()
+                    },
+                    onDisable = {
+                        selectedForBatch.forEach { setPackageEnabled(it, false) }
+                        selectedForBatch = emptySet()
+                    }
+                )
+            }
+
+            Text(
+                "应用列表 · ${visibleApps.size}",
+                modifier = Modifier.padding(start = 18.dp, top = 2.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 items(visibleApps, key = { it.packageName }) { app ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().clickable { selectedApp = app }
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(app.label, style = MaterialTheme.typography.titleMedium)
-                                Text(app.packageName, style = MaterialTheme.typography.bodySmall)
-                                Text(featureAppStatus(entry, app, config), style = MaterialTheme.typography.bodySmall)
-                            }
-                            TextButton(onClick = { selectedApp = app }) { Text("设置") }
+                    val batchSelected = app.packageName in selectedForBatch
+                    val checked = isPackageEnabled(app.packageName)
+                    FeatureAppListRow(
+                        app = app,
+                        checked = checked,
+                        batchSelected = batchSelected,
+                        onClick = {
+                            if (selectedForBatch.isNotEmpty()) {
+                                selectedForBatch = if (batchSelected) selectedForBatch - app.packageName
+                                    else selectedForBatch + app.packageName
+                            } else setPackageEnabled(app.packageName, !checked)
+                        },
+                        onLongClick = {
+                            selectedForBatch = if (batchSelected) selectedForBatch - app.packageName
+                                else selectedForBatch + app.packageName
+                        },
+                        onDetail = { selectedApp = app },
+                        status = featureAppStatus(entry, app, config)
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                }
+            }
+            if (message.isNotBlank()) {
+                Text(message, modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeatureSwitchBar(
+    entry: FeatureEntry,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("全局开关", style = MaterialTheme.typography.titleSmall)
+                Text(if (checked) "已启用 · ${entry.summary}" else "已关闭 · ${entry.summary}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        }
+    }
+}
+
+@Composable
+private fun FeatureAppListRow(
+    app: HomeApp,
+    checked: Boolean,
+    batchSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onDetail: () -> Unit,
+    status: String
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth()
+            .background(if (batchSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .45f)
+                else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            modifier = Modifier.size(40.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = featureTintForApp(app).copy(alpha = .16f)
+        ) {
+            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                Text(app.label.take(1).uppercase(), style = MaterialTheme.typography.titleMedium,
+                    color = featureTintForApp(app))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(app.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(app.packageName, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(status, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (batchSelected) Text("已选", style = MaterialTheme.typography.labelSmall)
+        else Switch(checked = checked, onCheckedChange = { onClick() })
+        androidx.compose.foundation.layout.Box {
+            TextButton(onClick = { menuExpanded = true }) { Text("⋮") }
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                DropdownMenuItem(text = { Text("详细设置") }, onClick = {
+                    menuExpanded = false
+                    onDetail()
+                })
+            }
+        }
+    }
+}
+
+private fun featureTintForApp(app: HomeApp): Color =
+    if (app.system) Color(0xFF607D8B) else Color(0xFF4285F4)
+
+@Composable
+private fun BatchSelectionBar(
+    count: Int,
+    onSelectAll: () -> Unit,
+    onClear: () -> Unit,
+    onEnable: () -> Unit,
+    onDisable: () -> Unit
+) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("已选择 $count 个应用", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = onSelectAll) { Text("全选") }
+                TextButton(onClick = onClear) { Text("清除") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onEnable) { Text("批量启用") }
+                TextButton(onClick = onDisable) { Text("批量停用") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterDropDown(
+    title: String,
+    options: List<String>,
+    onSelected: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box(modifier) {
+        TextButton(onClick = { expanded = true }) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(text = { Text(option) }, onClick = {
+                    expanded = false
+                    onSelected(option)
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeatureGlobalSettingsScreen(
+    entry: FeatureEntry,
+    config: ThanoxFeatureConfig,
+    onSave: (ThanoxFeatureConfig) -> Unit,
+    onBack: () -> Unit
+) {
+    fun save(next: ThanoxFeatureConfig) = onSave(next)
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("${entry.title}设置") },
+                navigationIcon = { TextButton(onClick = onBack) { Text("‹") } }
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(entry.summary, style = MaterialTheme.typography.bodySmall)
+            when (entry) {
+                FeatureEntry.BACKGROUND_START -> Text("默认策略：所有应用均允许。仅加入拦截名单的应用会被阻止。")
+                FeatureEntry.BACKGROUND_RUNNING -> {
+                    Text("息屏后延迟：${config.backgroundRunningDelayMs / 1000} 秒")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(10_000L to "10 秒", 30_000L to "30 秒", 60_000L to "60 秒").forEach { (ms, title) ->
+                            TextButton(onClick = { save(config.copy(backgroundRunningDelayMs = ms)) }) { Text(title) }
                         }
                     }
+                    SkipOption("跳过前台应用", config.skipForeground) { save(config.copy(skipForeground = it)) }
+                    SkipOption("跳过有音频焦点的应用", config.skipAudioFocus) { save(config.copy(skipAudioFocus = it)) }
+                    SkipOption("跳过有通知的应用", config.skipNotifications) { save(config.copy(skipNotifications = it)) }
+                    SkipOption("跳过最近任务中的应用", config.skipRecentTasks) { save(config.copy(skipRecentTasks = it)) }
                 }
+                FeatureEntry.TASK_CLEANUP -> {
+                    SkipOption("跳过有通知的应用", config.taskSkipNotifications) { save(config.copy(taskSkipNotifications = it)) }
+                    SkipOption("跳过有音频焦点的应用", config.taskSkipAudioFocus) { save(config.copy(taskSkipAudioFocus = it)) }
+                    SkipOption("跳过 VPN 应用", config.taskSkipVpn) { save(config.copy(taskSkipVpn = it)) }
+                }
+                FeatureEntry.SMART_STANDBY -> {
+                    SkipOption("停止后台服务", config.standbyStopServices) { save(config.copy(standbyStopServices = it)) }
+                    SkipOption("解绑服务连接（有兼容性风险）", config.standbyUnbindServices) { save(config.copy(standbyUnbindServices = it)) }
+                    SkipOption("标记为非活跃", config.standbyMarkInactive) { save(config.copy(standbyMarkInactive = it)) }
+                    SkipOption("有通知时跳过", config.standbyBypassNotifications) { save(config.copy(standbyBypassNotifications = it)) }
+                    SkipOption("有可见窗口时跳过", config.standbyBypassVisibleWindows) { save(config.copy(standbyBypassVisibleWindows = it)) }
+                    SkipOption("阻止后台服务重启", config.standbyBlockServiceRestart) { save(config.copy(standbyBlockServiceRestart = it)) }
+                    Text("解绑服务连接可能影响依赖后台服务的应用，建议保持关闭。",
+                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                FeatureEntry.PERMISSIONS -> Text("权限模式在应用详情中设置。")
+                FeatureEntry.WAKE_LOCK -> Text("唤醒锁标签规则在应用详情中设置。")
+                FeatureEntry.SHORTCUTS -> Text("快捷方式标签与正则规则在应用详情中设置。")
+                FeatureEntry.SENSORS -> Text("传感器拦截模式与 Xposed 作用域在应用详情中设置。")
+                FeatureEntry.PRIVACY -> Text("设备与 SIM 身份字段在应用详情中设置。")
+                else -> Unit
             }
-            if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -367,22 +925,22 @@ internal fun featureAppStatus(entry: FeatureEntry, app: HomeApp, config: ThanoxF
     val pkg = app.packageName
     return when (entry) {
         FeatureEntry.BACKGROUND_START -> when {
-            pkg in config.backgroundStartBlocked || "${app.uid / 100_000}:$pkg" in config.backgroundStartBlocked -> "当前策略：拦截"
-            pkg in config.backgroundStartAllowed || "${app.uid / 100_000}:$pkg" in config.backgroundStartAllowed -> "当前策略：显式允许"
-            else -> "当前策略：默认允许"
+            pkg in config.backgroundStartBlocked || "${app.uid / 100_000}:$pkg" in config.backgroundStartBlocked -> "已拦截"
+            pkg in config.backgroundStartAllowed || "${app.uid / 100_000}:$pkg" in config.backgroundStartAllowed -> "显式允许"
+            else -> "默认允许"
         }
-        FeatureEntry.BACKGROUND_RUNNING -> if (pkg in config.backgroundRunningKeep || "${app.uid / 100_000}:$pkg" in config.backgroundRunningKeep) "已加入后台保留名单" else "未保留（符合清理条件时处理）"
-        FeatureEntry.TASK_CLEANUP -> if (pkg in config.taskCleanupPackages || "${app.uid / 100_000}:$pkg" in config.taskCleanupPackages) "已启用移除任务后清理" else "未启用任务清理"
-        FeatureEntry.PERMISSIONS -> "${config.appOps[pkg]?.size ?: 0} 条 AppOps 策略"
-        FeatureEntry.SMART_STANDBY -> if (pkg in config.smartStandbyPackages || "${app.uid / 100_000}:$pkg" in config.smartStandbyPackages) "已加入乖巧模式" else "未加入乖巧模式"
+        FeatureEntry.BACKGROUND_RUNNING -> if (pkg in config.backgroundRunningKeep) "后台保留" else "按息屏规则处理"
+        FeatureEntry.TASK_CLEANUP -> if (pkg in config.taskCleanupPackages) "移除任务后清理" else "未加入清理名单"
+        FeatureEntry.PERMISSIONS -> "${config.appOps[pkg]?.size ?: 0} 条权限策略"
+        FeatureEntry.SMART_STANDBY -> if (pkg in config.smartStandbyPackages) "已加入乖巧模式" else "未启用"
         FeatureEntry.WAKE_LOCK -> "${config.wakeLockRules[pkg]?.size ?: 0} 条唤醒锁规则"
-        FeatureEntry.SHORTCUTS -> if (pkg in config.shortcutPackages) "已启用快捷方式净化" else "未启用快捷方式净化"
+        FeatureEntry.SHORTCUTS -> if (pkg in config.shortcutPackages) "已启用快捷方式净化" else "未启用"
         FeatureEntry.SENSORS -> when (config.sensorModes[pkg]) {
             FeaturePolicyEngine.SensorMode.ON_START.value -> "启动后六秒拦截"
             FeaturePolicyEngine.SensorMode.ALWAYS.value -> "始终拦截"
-            else -> "默认模式（不拦截）"
+            else -> "默认模式"
         }
-        FeatureEntry.PRIVACY -> if (pkg in config.identityProfileByPackage) "已绑定隐匿配置" else "未绑定隐匿配置"
+        FeatureEntry.PRIVACY -> if (pkg in config.identityProfileByPackage) "已绑定隐匿配置" else "未绑定配置"
         else -> ""
     }
 }
@@ -465,19 +1023,26 @@ private fun AppFeatureDetailScreen(
         }
     }
 
-    Scaffold { padding ->
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(app.label)
+                        Text(app.packageName, style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                navigationIcon = {
+                    TextButton(onClick = onBack) { Text("‹") }
+                }
+            )
+        }
+    ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
+            Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 10.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onBack) { Text("返回") }
-                Column {
-                    Text(app.label, style = MaterialTheme.typography.titleLarge)
-                    Text(app.packageName, style = MaterialTheme.typography.bodySmall)
-                    Text(if (app.system) "系统应用" else "第三方应用", style = MaterialTheme.typography.bodySmall)
-                }
-            }
+            Text(if (app.system) "系统应用" else "第三方应用", style = MaterialTheme.typography.bodySmall)
 
             when (entry) {
                 FeatureEntry.BACKGROUND_START -> {
@@ -735,6 +1300,8 @@ private fun AllAppsScreen(onBack: () -> Unit) {
     var apps by remember { mutableStateOf<List<HomeApp>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var appFilter by remember { mutableStateOf(AppListFilter.THIRD_PARTY) }
+    var sortBy by remember { mutableStateOf(AppSort.NAME) }
+    var showSearch by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
         runCatching {
@@ -753,64 +1320,88 @@ private fun AllAppsScreen(onBack: () -> Unit) {
         }.onSuccess { apps = it }
     }
 
-    val thirdPartyCount = apps.count { !it.system }
-    val systemCount = apps.size - thirdPartyCount
     val visibleApps = apps.filter { app ->
-        val matchesType = when (appFilter) {
+        val matches = when (appFilter) {
             AppListFilter.THIRD_PARTY -> !app.system
             AppListFilter.SYSTEM -> app.system
             AppListFilter.ALL -> true
         }
-        matchesType && (app.label.contains(search, true) || app.packageName.contains(search, true))
+        matches && (search.isBlank() || app.label.contains(search, true) || app.packageName.contains(search, true))
+    }.let { list ->
+        when (sortBy) {
+            AppSort.NAME -> list.sortedBy { it.label.lowercase() }
+            AppSort.PACKAGE -> list.sortedBy { it.packageName.lowercase() }
+            AppSort.TYPE -> list.sortedBy { it.system }
+        }
     }
 
-    Scaffold { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onBack) { Text("返回") }
-                Text("查看全部应用", style = MaterialTheme.typography.headlineSmall)
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("查看全部应用") },
+                navigationIcon = { TextButton(onClick = onBack) { Text("‹") } },
+                actions = { TextButton(onClick = { showSearch = !showSearch }) { Text("⌕") } }
+            )
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showSearch) {
+                OutlinedTextField(
+                    value = search, onValueChange = { search = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    label = { Text("搜索应用") }, singleLine = true
+                )
             }
-            OutlinedTextField(
-                value = search,
-                onValueChange = { search = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("搜索应用") },
-                singleLine = true
-            )
-            AppTypeTabs(
-                selected = appFilter,
-                thirdPartyCount = thirdPartyCount,
-                systemCount = systemCount,
-                allCount = apps.size,
-                onSelected = { appFilter = it }
-            )
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterDropDown(
+                    title = appFilter.title,
+                    options = AppListFilter.entries.map { it.title },
+                    onSelected = { value -> appFilter = AppListFilter.entries.first { it.title == value } },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterDropDown(
+                    title = "排序：${sortBy.title}",
+                    options = AppSort.entries.map { it.title },
+                    onSelected = { value -> sortBy = AppSort.entries.first { it.title == value } },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            LazyColumn(Modifier.weight(1f)) {
                 items(visibleApps, key = { it.packageName }) { app ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                            Text(app.label, style = MaterialTheme.typography.titleMedium)
-                            Text(app.packageName, style = MaterialTheme.typography.bodySmall)
-                            Text(if (app.system) "系统应用" else "第三方应用", style = MaterialTheme.typography.bodySmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = {
-                                    context.packageManager.getLaunchIntentForPackage(app.packageName)?.let(context::startActivity)
-                                }) { Text("启动") }
-                                TextButton(onClick = {
-                                    val intent = Intent(
-                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        Uri.parse("package:${app.packageName}")
-                                    )
-                                    context.startActivity(intent)
-                                }) { Text("应用信息") }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            Modifier.size(40.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            color = featureTintForApp(app).copy(alpha = .16f)
+                        ) {
+                            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                                Text(app.label.take(1).uppercase(), color = featureTintForApp(app))
                             }
                         }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(app.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(app.packageName, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (app.system) "系统应用" else "第三方应用",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = {
+                            context.packageManager.getLaunchIntentForPackage(app.packageName)?.let(context::startActivity)
+                        }) { Text("启动") }
+                        TextButton(onClick = {
+                            context.startActivity(
+                                Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${app.packageName}"))
+                            )
+                        }) { Text("应用信息") }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
                 }
             }
         }
