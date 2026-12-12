@@ -97,8 +97,10 @@ class ConfigProvider : ContentProvider() {
 
                     if (profile?.showN == true) {
                         runCatching {
-                            val notificationManager = requireNotNull(context)
-                                .getSystemService(NotificationManager::class.java)
+                            val notificationContext = requireNotNull(context)
+                            val notificationManager = requireNotNull(
+                                notificationContext.getSystemService(NotificationManager::class.java)
+                            )
                             val channelId = "identity_privacy_access"
                             if (android.os.Build.VERSION.SDK_INT >= 26) {
                                 notificationManager.createNotificationChannel(
@@ -109,7 +111,7 @@ class ConfigProvider : ContentProvider() {
                                     )
                                 )
                             }
-                            val notification = Notification.Builder(requireNotNull(context), channelId)
+                            val notification = Notification.Builder(notificationContext, channelId)
                                 .setSmallIcon(android.R.drawable.stat_notify_more)
                                 .setContentTitle("隐匿访问已生效")
                                 .setContentText("$packageName 读取了 $field")
