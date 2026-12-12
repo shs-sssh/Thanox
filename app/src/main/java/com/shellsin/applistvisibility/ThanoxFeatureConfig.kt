@@ -101,7 +101,11 @@ object ThanoxFeatureConfigCodec {
             }
             val shortcuts = o.optJSONArray("shortcutRules").objects().mapNotNull { row ->
                 val pkg = row.optString("packageName")
-                if (pkg.isBlank()) null else ShortcutRule(pkg, row.optJSONArray("exactLabels").strings(), row.optJSONArray("labelRegexes").strings())
+                if (pkg.isBlank()) null else ShortcutRule(
+                    if (':' in pkg) pkg else "0:$pkg",
+                    row.optJSONArray("exactLabels").strings(),
+                    row.optJSONArray("labelRegexes").strings()
+                )
             }
             ThanoxFeatureConfig(
                 version = ThanoxFeatureConfig.CURRENT_VERSION,
