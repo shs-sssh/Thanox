@@ -3,9 +3,12 @@ package now.fortuitous.thanos.privacy
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,15 +27,17 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -43,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import github.tornaco.android.thanos.core.app.ThanosManager
 
 class AppListVisibilityActivity : ComponentActivity() {
@@ -52,13 +58,58 @@ class AppListVisibilityActivity : ComponentActivity() {
         }
     }
 
+    private val backupConfig = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            runCatching {
+                contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+                    it.write(AppListVisibilityStore.exportConfig(this))
+                } ?: error("无法创建配置文件")
+            }.onSuccess {
+                Toast.makeText(this, "配置已导出", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(this, "导出失败：${it.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private val restoreConfig = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val json = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("无法读取配置文件")
+                AppListVisibilityStore.importConfig(this, json)
+            }.onSuccess {
+                Toast.makeText(this, "配置已导入并同步", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(this, "导入失败：${it.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private val saveLogs = registerForActivityResult(ActivityResultContracts.CreateDocument("text/x-log")) { uri ->
+        if (uri != null) {
+            runCatching {
+                val logs = ThanosManager.from(this).prefManager.getString(AppListVisibilityStore.LOG_KEY, "")
+                contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(logs ?: "") }
+                    ?: error("无法创建日志文件")
+            }.onSuccess {
+                Toast.makeText(this, "日志已保存", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(this, "日志保存失败：${it.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
                 AppListVisibilityScreen(
                     context = this,
-                    onBack = { finish() }
+                    onBack = { finish() },
+                    onBackup = { backupConfig.launch("Thanox_AppListVisibility.json") },
+                    onRestore = { restoreConfig.launch(arrayOf("application/json", "text/*")) },
+                    onSaveLogs = { saveLogs.launch("Thanox_AppListVisibility.log") }
                 )
             }
         }
@@ -79,8 +130,15 @@ private enum class VisibilityPage(val title: String) {
     SETTINGS("设置")
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppListVisibilityScreen(context: Context, onBack: () -> Unit) {
+private fun AppListVisibilityScreen(
+    context: Context,
+    onBack: () -> Unit,
+    onBackup: () -> Unit,
+    onRestore: () -> Unit,
+    onSaveLogs: () -> Unit
+) {
     var page by remember { mutableStateOf(VisibilityPage.HOME) }
     var config by remember { mutableStateOf(runCatching { AppListVisibilityStore.load(context) }.getOrDefault(AppVisibilityConfig())) }
     val apps = remember { mutableStateListOf<VisibilityApp>() }
@@ -90,6 +148,11 @@ private fun AppListVisibilityScreen(context: Context, onBack: () -> Unit) {
     var logs by remember { mutableStateOf("") }
     var serviceAvailable by remember { mutableStateOf(AppListVisibilityStore.isServiceAvailable(context)) }
     var statusMessage by remember { mutableStateOf("") }
+    var showSystemApps by remember { mutableStateOf(false) }
+    var sortByPackageName by remember { mutableStateOf(false) }
+    var reverseAppOrder by remember { mutableStateOf(false) }
+    var logLevel by remember { mutableStateOf(0) }
+    var reverseLogs by remember { mutableStateOf(true) }
 
     fun persist(next: AppVisibilityConfig) {
         runCatching {
@@ -118,24 +181,35 @@ private fun AppListVisibilityScreen(context: Context, onBack: () -> Unit) {
         }
     }
 
+    val subPage = page == VisibilityPage.APPS || page == VisibilityPage.TEMPLATES
+    val rootPages = listOf(VisibilityPage.HOME, VisibilityPage.LOGS, VisibilityPage.SETTINGS)
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("隐藏应用") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } }
+                title = { Text(if (subPage) page.title else "隐藏应用") },
+                navigationIcon = {
+                    if (subPage) TextButton(onClick = { page = VisibilityPage.HOME }) { Text("返回") }
+                    else TextButton(onClick = onBack) { Text("关闭") }
+                }
             )
+        },
+        bottomBar = {
+            if (!subPage) {
+                NavigationBar {
+                    rootPages.forEach { item ->
+                        NavigationBarItem(
+                            selected = page == item,
+                            onClick = { page = item },
+                            icon = {},
+                            label = { Text(item.title) }
+                        )
+                    }
+                }
+            }
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            ScrollableTabRow(selectedTabIndex = page.ordinal) {
-                VisibilityPage.entries.forEach { item ->
-                    Tab(
-                        selected = page == item,
-                        onClick = { page = item },
-                        text = { Text(item.title) }
-                    )
-                }
-            }
             when (page) {
                 VisibilityPage.HOME -> HomePage(
                     context = context,
@@ -146,7 +220,19 @@ private fun AppListVisibilityScreen(context: Context, onBack: () -> Unit) {
                         statusMessage = if (serviceAvailable) "Thanox 服务已连接" else "Thanox 服务不可用"
                     },
                     onGoApps = { page = VisibilityPage.APPS },
-                    onGoTemplates = { page = VisibilityPage.TEMPLATES }
+                    onGoTemplates = { page = VisibilityPage.TEMPLATES },
+                    onBackup = onBackup,
+                    onRestore = onRestore,
+                    onDetectionTest = {
+                        val detector = context.packageManager.getLaunchIntentForPackage("icu.nullptr.applistdetector")
+                        if (detector != null) {
+                            context.startActivity(detector)
+                        } else {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Dr-TSNG/ApplistDetector/releases"))
+                            )
+                        }
+                    }
                 )
                 VisibilityPage.APPS -> {
                     OutlinedTextField(
@@ -156,9 +242,32 @@ private fun AppListVisibilityScreen(context: Context, onBack: () -> Unit) {
                         label = { Text("搜索应用名称或包名") },
                         singleLine = true
                     )
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("显示系统应用")
+                        Spacer(Modifier.weight(1f))
+                        Switch(checked = showSystemApps, onCheckedChange = { showSystemApps = it })
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(onClick = {
+                            sortByPackageName = !sortByPackageName
+                        }) { Text(if (sortByPackageName) "按包名排序" else "按名称排序") }
+                        TextButton(onClick = { reverseAppOrder = !reverseAppOrder }) {
+                            Text(if (reverseAppOrder) "升序" else "降序")
+                        }
+                    }
                     LazyColumn {
                         val filtered = apps.filter {
-                            search.isBlank() || it.label.contains(search, true) || it.packageName.contains(search, true)
+                            (showSystemApps || !it.isSystem) &&
+                                (search.isBlank() || it.label.contains(search, true) || it.packageName.contains(search, true))
+                        }.let { list ->
+                            val sorted = if (sortByPackageName) list.sortedBy { it.packageName } else list.sortedBy { it.label.lowercase() }
+                            if (reverseAppOrder) sorted.reversed() else sorted
                         }.sortedByDescending { config.scope.containsKey(it.packageName) }
                         items(filtered, key = { it.packageName }) { app ->
                             Column(
@@ -188,11 +297,16 @@ private fun AppListVisibilityScreen(context: Context, onBack: () -> Unit) {
                 VisibilityPage.LOGS -> LogsPage(
                     context = context,
                     logs = logs,
+                    logLevel = logLevel,
+                    reverse = reverseLogs,
+                    onLevelChange = { logLevel = it },
+                    onReverseChange = { reverseLogs = it },
                     onRefresh = {
                         logs = runCatching {
                             ThanosManager.from(context).prefManager.getString(AppListVisibilityStore.LOG_KEY, "")
                         }.getOrDefault("无法读取日志")
                     },
+                    onSave = onSaveLogs,
                     onClear = {
                         runCatching {
                             ThanosManager.from(context).prefManager.putString(AppListVisibilityStore.LOG_KEY, "")
@@ -202,12 +316,13 @@ private fun AppListVisibilityScreen(context: Context, onBack: () -> Unit) {
                 )
                 VisibilityPage.SETTINGS -> SettingsPage(
                     context = context,
+                    config = config,
                     filterCount = AppListVisibilityStore.filterCount(context),
                     hookActive = AppListVisibilityStore.hookActive(context),
-                    onExport = { statusMessage = "配置备份：${config.templates.size} 个模板，${config.scope.size} 条应用规则" }
+                    onConfigChange = { next -> persist(next) }
                 )
             }
-            if (statusMessage.isNotBlank()) {
+            if (statusMessage.isNotBlank() && page != VisibilityPage.HOME) {
                 Text(statusMessage, modifier = Modifier.fillMaxWidth().padding(8.dp), style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -280,7 +395,10 @@ private fun HomePage(
     statusMessage: String,
     onRefresh: () -> Unit,
     onGoApps: () -> Unit,
-    onGoTemplates: () -> Unit
+    onGoTemplates: () -> Unit,
+    onBackup: () -> Unit,
+    onRestore: () -> Unit,
+    onDetectionTest: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(Modifier.fillMaxWidth()) {
@@ -292,8 +410,13 @@ private fun HomePage(
                 Button(onClick = onRefresh, modifier = Modifier.padding(top = 8.dp)) { Text("刷新状态") }
             }
         }
-        Button(onClick = onGoApps, modifier = Modifier.fillMaxWidth()) { Text("应用管理") }
         Button(onClick = onGoTemplates, modifier = Modifier.fillMaxWidth()) { Text("模板管理") }
+        Button(onClick = onGoApps, modifier = Modifier.fillMaxWidth()) { Text("应用管理") }
+        Button(onClick = onDetectionTest, modifier = Modifier.fillMaxWidth()) { Text("应用列表检测") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onBackup, modifier = Modifier.weight(1f)) { Text("备份配置") }
+            Button(onClick = onRestore, modifier = Modifier.weight(1f)) { Text("恢复配置") }
+        }
         Text("状态信息：$statusMessage", style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -555,22 +678,85 @@ private fun CheckListDialog(
 }
 
 @Composable
-private fun LogsPage(context: Context, logs: String, onRefresh: () -> Unit, onClear: () -> Unit) {
+private fun LogsPage(
+    context: Context,
+    logs: String,
+    logLevel: Int,
+    reverse: Boolean,
+    onLevelChange: (Int) -> Unit,
+    onReverseChange: (Boolean) -> Unit,
+    onRefresh: () -> Unit,
+    onSave: () -> Unit,
+    onClear: () -> Unit
+) {
+    val levelNames = listOf("调试", "信息", "警告", "错误")
+    val filteredLogs = logs.lineSequence().filter { line ->
+        val index = when {
+            line.contains("[DEBUG]") -> 0
+            line.contains("[INFO]") -> 1
+            line.contains("[WARN]") -> 2
+            line.contains("[ERROR]") -> 3
+            else -> 0
+        }
+        index >= logLevel
+    }.toList().let { if (reverse) it.reversed() else it }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onRefresh) { Text("刷新") }
+            TextButton(onClick = onSave) { Text("保存") }
             TextButton(onClick = onClear) { Text("清空") }
         }
-        Text(logs.ifBlank { "暂无日志或框架服务尚未写入日志。" }, style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            levelNames.forEachIndexed { index, name ->
+                FilterChip(
+                    selected = logLevel == index,
+                    onClick = { onLevelChange(index) },
+                    label = { Text(name) }
+                )
+            }
+            TextButton(onClick = { onReverseChange(!reverse) }) {
+                Text(if (reverse) "最新在前" else "最旧在前")
+            }
+        }
+        LazyColumn {
+            items(filteredLogs) { line ->
+                Text(line, style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 
 @Composable
-private fun SettingsPage(context: Context, filterCount: Int, hookActive: Boolean, onExport: () -> Unit) {
+private fun SettingsPage(
+    context: Context,
+    config: AppVisibilityConfig,
+    filterCount: Int,
+    hookActive: Boolean,
+    onConfigChange: (AppVisibilityConfig) -> Unit
+) {
+    var maxLogSize by remember(config.maxLogSize) { mutableStateOf(config.maxLogSize.toString()) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("框架状态：${if (hookActive) "已启用" else "未启用"}")
         Text("累计过滤次数：$filterCount")
-        Text("配置通过 Thanox PrefManager 保存，并在框架侧读取。")
-        Button(onClick = onExport) { Text("查看配置概要") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("详细日志")
+            Spacer(Modifier.weight(1f))
+            Switch(
+                checked = config.detailLog,
+                onCheckedChange = { onConfigChange(config.copy(detailLog = it)) }
+            )
+        }
+        OutlinedTextField(
+            value = maxLogSize,
+            onValueChange = { value -> maxLogSize = value.filter(Char::isDigit).take(4) },
+            label = { Text("日志最大容量（KB，64–4096）") },
+            singleLine = true
+        )
+        TextButton(onClick = {
+            val size = maxLogSize.toIntOrNull()?.coerceIn(64, 4096) ?: 512
+            maxLogSize = size.toString()
+            onConfigChange(config.copy(maxLogSize = size))
+        }) { Text("保存日志设置") }
+        Text("配置通过 Thanox PrefManager 保存，并实时同步到 system_server。")
     }
 }
