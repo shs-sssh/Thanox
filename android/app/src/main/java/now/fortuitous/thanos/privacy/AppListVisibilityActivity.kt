@@ -49,7 +49,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalContext
 import github.tornaco.android.thanos.core.app.ThanosManager
 
 class AppListVisibilityActivity : ComponentActivity() {
@@ -291,13 +290,10 @@ private fun AppListVisibilityScreen(
                     }
                 }
                 VisibilityPage.TEMPLATES -> TemplatePage(
-                    apps = apps,
                     config = config,
-                    onSave = ::persist,
                     onEdit = { selectedTemplate = it }
                 )
                 VisibilityPage.LOGS -> LogsPage(
-                    context = context,
                     logs = logs,
                     logLevel = logLevel,
                     reverse = reverseLogs,
@@ -317,7 +313,6 @@ private fun AppListVisibilityScreen(
                     }
                 )
                 VisibilityPage.SETTINGS -> SettingsPage(
-                    context = context,
                     config = config,
                     filterCount = AppListVisibilityStore.filterCount(context),
                     hookActive = AppListVisibilityStore.hookActive(context),
@@ -514,9 +509,7 @@ private fun AppRuleDialog(
 
 @Composable
 private fun TemplatePage(
-    apps: List<VisibilityApp>,
     config: AppVisibilityConfig,
-    onSave: (AppVisibilityConfig) -> Unit,
     onEdit: (String) -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -720,7 +713,6 @@ private fun CheckListDialog(
 
 @Composable
 private fun LogsPage(
-    context: Context,
     logs: String,
     logLevel: Int,
     reverse: Boolean,
@@ -769,7 +761,6 @@ private fun LogsPage(
 
 @Composable
 private fun SettingsPage(
-    context: Context,
     config: AppVisibilityConfig,
     filterCount: Int,
     hookActive: Boolean,
