@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 private data class InstalledApp(
     val packageName: String,
@@ -88,10 +89,16 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
 
     LaunchedEffect(Unit) {
         runCatching {
-            val snapshot = ConfigStore.installedApps(context)
+            var snapshot = emptyList<InstalledAppSnapshot>()
+            repeat(10) {
+                snapshot = ConfigStore.installedApps(context)
+                if (snapshot.isNotEmpty()) return@repeat
+                delay(2_000L)
+            }
             val installed = if (snapshot.isNotEmpty()) {
                 snapshot.map { InstalledApp(it.packageName, it.label, it.system, it.uid, it.userId) }
             } else {
+                message = "system_server 多用户应用快照不可用，当前暂时只显示本空间；请确认 Hook 已启动后重新进入。"
                 @Suppress("DEPRECATION")
                 context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA).map {
                     InstalledApp(
