@@ -39,7 +39,7 @@ class ConfigProvider : ContentProvider() {
                 val field = extras?.getString("field").orEmpty()
                 val value = extras?.getString("value").orEmpty()
                 val validFields = setOf(
-                    "device_id", "android_id", "line1_number", "sim_serial",
+                    "serial", "device_id", "android_id", "line1_number", "sim_serial",
                     "sim_country_iso", "sim_operator", "sim_operator_name",
                     "network_country_iso", "network_operator", "network_operator_name",
                     "imei_0", "imei_1", "imei_2", "meid_0", "meid_1", "meid_2"
