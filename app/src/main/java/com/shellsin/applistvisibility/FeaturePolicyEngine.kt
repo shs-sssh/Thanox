@@ -36,8 +36,10 @@ object FeaturePolicyEngine {
     enum class SensorMode(val value: Int) { DEFAULT(0), ON_START(1), ALWAYS(2) }
 
     fun shouldBlockBackgroundStart(config: ThanoxFeatureConfig, request: StartRequest): Boolean {
-        if (!config.backgroundStartEnabled || request.isSystemCaller || request.callerUid < 10_000) return false
-        if (request.isExplicitUserLaunch) return false
+        if (!config.backgroundStartEnabled || request.isExplicitUserLaunch) return false
+        val shellOrRoot = request.callerUid == 0 || request.callerUid == 2000
+        if (request.isSystemCaller && !shellOrRoot) return false
+        if (request.callerUid < 10_000 && !shellOrRoot) return false
         if (request.targetUid != null && request.targetUid == request.callerUid) return false
         if (request.callerPackages.any { it in config.backgroundStartAllowed }) return false
         if (request.targetIsForeground || request.targetProcessRunning ||
