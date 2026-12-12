@@ -915,7 +915,7 @@ internal class SystemServerHook(private val module: XposedModule) {
 
             val notifications = if (cfg.taskSkipNotifications) activeNotificationKeys(context) else emptySet()
             if (cfg.taskSkipNotifications && notifications == null) return
-            val audioUids = activePlaybackUids(context)
+            val audioUids = activeAudioFocusUids(context)
             if (cfg.taskSkipAudioFocus && audioUids == null) return
             val vpnUids = if (cfg.taskSkipVpn) activeVpnUids(context) else emptySet()
             if (cfg.taskSkipVpn && vpnUids == null) return
@@ -1111,13 +1111,34 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
     }.getOrNull()
 
-    private fun activePlaybackUids(context: Context): Set<Int>? = runCatching {
-        val audio = context.getSystemService(AudioManager::class.java) ?: error("AudioManager unavailable")
-        val configs = audio.javaClass.getMethod("getActivePlaybackConfigurations").invoke(audio) as? List<*>
-            ?: error("Active playback list unavailable")
-        configs.mapNotNullTo(hashSetOf()) { item ->
-            item?.javaClass?.getMethod("getClientUid")?.invoke(item) as? Int
-        }
+    private fun activeAudioFocusUids(context: Context): Set<Int>? = runCatching {
+        val serviceManager = Class.forName("android.os.ServiceManager")
+        val binder = serviceManager.getDeclaredMethod("getService", String::class.java)
+            .invoke(null, "audio") ?: error("Audio service unavailable")
+        val audioService = binder.javaClass.getMethod("queryLocalInterface", String::class.java)
+            .invoke(binder, "android.media.IAudioService")
+            ?: error("AudioService local interface unavailable")
+        val focusField = generateSequence(audioService.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredFields.asSequence() }
+            .firstOrNull { it.name == "mMediaFocusControl" || it.type.name.endsWith("MediaFocusControl") }
+            ?: error("AudioService MediaFocusControl unavailable")
+        focusField.isAccessible = true
+        val focusController = focusField.get(audioService) ?: error("MediaFocusControl is null")
+        val stackMethod = generateSequence(focusController.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { it.name == "getFocusStack" && it.parameterTypes.isEmpty() }
+            ?.apply { isAccessible = true }
+            ?: error("MediaFocusControl.getFocusStack unavailable")
+        val stack = stackMethod.invoke(focusController) as? List<*>
+            ?: error("Audio focus stack unavailable")
+        val owner = stack.lastOrNull() ?: return@runCatching emptySet()
+        val uidMethod = generateSequence(owner.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { it.name == "getClientUid" && it.parameterTypes.isEmpty() }
+            ?.apply { isAccessible = true }
+            ?: error("Audio focus owner UID unavailable")
+        val uid = uidMethod.invoke(owner) as? Int ?: error("Audio focus owner UID invalid")
+        setOf(uid)
     }.getOrNull()
 
     private fun registerFeatureConfigObserver(context: Context) {
