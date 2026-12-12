@@ -161,9 +161,19 @@ object FeaturePolicyEngine {
         packageName: String,
         field: String,
         originalValue: String?
+    ): String? = identityValue(config, packageName, 0, field, originalValue)
+
+    fun identityValue(
+        config: ThanoxFeatureConfig,
+        packageName: String,
+        userId: Int,
+        field: String,
+        originalValue: String?
     ): String? {
         if (!config.privacyEnabled) return originalValue
-        val profileId = config.identityProfileByPackage[packageName] ?: return originalValue
+        val profileId = config.identityProfileByPackage["$userId:$packageName"]
+            ?: config.identityProfileByPackage[packageName]
+            ?: return originalValue
         val profile = config.identityProfiles.firstOrNull { it.id == profileId } ?: return originalValue
         return profile.values[field] ?: originalValue
     }
