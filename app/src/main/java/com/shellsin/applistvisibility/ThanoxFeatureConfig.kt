@@ -22,6 +22,7 @@ data class ThanoxFeatureConfig(
     val backgroundStartEnabled: Boolean = false,
     val backgroundStartBlocked: Set<String> = emptySet(),
     val backgroundStartAllowed: Set<String> = emptySet(),
+    val backgroundStartRules: List<String> = emptyList(),
     val backgroundRunningEnabled: Boolean = false,
     val backgroundRunningKeep: Set<String> = emptySet(),
     val backgroundRunningDelayMs: Long = 30_000L,
@@ -105,6 +106,7 @@ object ThanoxFeatureConfigCodec {
                 backgroundStartEnabled = o.optBoolean("backgroundStartEnabled", defaults.backgroundStartEnabled),
                 backgroundStartBlocked = o.optJSONArray("backgroundStartBlocked").strings(),
                 backgroundStartAllowed = o.optJSONArray("backgroundStartAllowed").strings(),
+                backgroundStartRules = o.optJSONArray("backgroundStartRules").stringList(),
                 backgroundRunningEnabled = o.optBoolean("backgroundRunningEnabled", defaults.backgroundRunningEnabled),
                 backgroundRunningKeep = o.optJSONArray("backgroundRunningKeep").strings(),
                 backgroundRunningDelayMs = o.optLong("backgroundRunningDelayMs", defaults.backgroundRunningDelayMs).coerceIn(0, 3_600_000),
@@ -153,6 +155,7 @@ object ThanoxFeatureConfigCodec {
             .put("backgroundStartEnabled", c.backgroundStartEnabled)
             .put("backgroundStartBlocked", c.backgroundStartBlocked.toJson())
             .put("backgroundStartAllowed", c.backgroundStartAllowed.toJson())
+            .put("backgroundStartRules", c.backgroundStartRules.toJsonArray())
             .put("backgroundRunningEnabled", c.backgroundRunningEnabled)
             .put("backgroundRunningKeep", c.backgroundRunningKeep.toJson())
             .put("backgroundRunningDelayMs", c.backgroundRunningDelayMs)
@@ -210,6 +213,16 @@ object ThanoxFeatureConfigCodec {
         })
         return o.toString()
     }
+
+    private fun JSONArray?.stringList(): List<String> = buildList {
+        if (this@stringList == null) return@buildList
+        for (i in 0 until this@stringList.length()) {
+            val value = this@stringList.optString(i).trim()
+            if (value.isNotEmpty()) add(value)
+        }
+    }
+
+    private fun Collection<String>.toJsonArray() = JSONArray().also { array -> forEach(array::put) }
 
     private fun JSONArray?.strings(): Set<String> = buildSet {
         if (this@strings == null) return@buildSet
