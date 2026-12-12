@@ -504,19 +504,15 @@ internal class SystemServerHook(private val module: XposedModule) {
                             }
                         }
                         val userId = userIdIndex?.let { args.getOrNull(it) as? Int }
-                        val foregroundIndex = method.parameterTypes.indices.firstOrNull {
-                            method.parameterTypes[it] == Boolean::class.javaPrimitiveType
-                        }
-                        val foregroundRequired = foregroundIndex?.let { args.getOrNull(it) as? Boolean } ?: false
                         val target = intent?.component?.packageName ?: intent?.getPackage()
-                            ?: if (userId == 0 && intent != null) {
-                                runCatching { context.packageManager.resolveService(intent, 0)?.serviceInfo?.packageName }
-                                    .getOrNull()
-                            } else null
+                            ?: if (intent != null && userId != null) resolveServicePackageAsUser(context, intent, userId)
+                            else null
                         val cfg = currentFeatureConfig(context)
                         val key = if (target.isNullOrBlank() || userId == null) "" else "$userId:$target"
-                        if (cfg.standbyBlockServiceRestart && !foregroundRequired &&
-                            key.isNotBlank() && key in standbyBlockedPackages
+                        val selectedForStandby = !target.isNullOrBlank() &&
+                            (target in cfg.smartStandbyPackages || "$userId:$target" in cfg.smartStandbyPackages)
+                        if (cfg.smartStandbyEnabled && cfg.standbyBlockServiceRestart &&
+                            selectedForStandby && key.isNotBlank() && key in standbyBlockedPackages
                         ) {
                             log(Log.INFO, "Blocked background service restart: $key")
                             null
@@ -528,6 +524,22 @@ internal class SystemServerHook(private val module: XposedModule) {
             log(Log.INFO, "Smart-standby service restart hooks installed: ${methods.size}")
         }.onFailure { log(Log.WARN, "Smart-standby service restart hook unavailable: $it"); throw it }
     }
+
+    private fun resolveServicePackageAsUser(context: Context, intent: Intent, userId: Int): String? =
+        runCatching {
+            val method = context.packageManager.javaClass.methods.firstOrNull {
+                it.name == "resolveServiceAsUser" && it.parameterTypes.size == 3 &&
+                    it.parameterTypes[0] == Intent::class.java &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    it.parameterTypes[2] == Int::class.javaPrimitiveType
+            }
+            val resolved = method?.invoke(context.packageManager, intent, 0, userId)
+                as? android.content.pm.ResolveInfo
+            resolved?.serviceInfo?.packageName
+        }.recoverCatching {
+            if (userId == 0) context.packageManager.resolveService(intent, 0)?.serviceInfo?.packageName
+            else throw IllegalStateException("Cannot resolve service for user $userId")
+        }.getOrNull()
 
     private fun installSmartStandbyHook(loader: ClassLoader, context: Context) {
         runCatching {
