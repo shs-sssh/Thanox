@@ -98,6 +98,7 @@ internal data class HomeApp(
     val userId: Int = uid / 100_000
 ) {
     val key: String get() = "$userId:$packageName"
+    val fullUid: Int get() = userId * 100_000 + uid % 100_000
 }
 
 private fun loadHomeApps(context: android.content.Context): List<HomeApp> {
@@ -1020,7 +1021,7 @@ private fun PermissionOperationsScreen(
                     HomeApp(it.packageName, it.label, it.system, it.uid)
                 }.ifEmpty { loadHomeApps(context) }
                 sourceApps.forEach { app ->
-                    declaredAppOps(context, app.packageName, app.uid).forEach { operation ->
+                    declaredAppOps(context, app.packageName, app.fullUid, app.userId).forEach { operation ->
                         byCode.getOrPut(operation.code) { operation to mutableListOf() }
                             .second.add(app)
                     }
@@ -1404,11 +1405,12 @@ private fun localizedAppOpName(item: AppOpItem): String {
 private fun declaredAppOps(
     context: android.content.Context,
     packageName: String,
-    uid: Int = android.os.Process.myUid()
+    uid: Int = android.os.Process.myUid(),
+    userId: Int = uid / 100_000
 ): List<AppOpItem> {
     return runCatching {
         @Suppress("DEPRECATION")
-        val packageInfo = if (uid / 100_000 == android.os.Process.myUid() / 100_000) {
+        val packageInfo = if (userId == android.os.Process.myUid() / 100_000) {
             context.packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
         } else {
             val method = context.packageManager.javaClass.methods.firstOrNull {
@@ -1417,7 +1419,7 @@ private fun declaredAppOps(
                     it.parameterTypes[1] == Int::class.javaPrimitiveType &&
                     it.parameterTypes[2] == Int::class.javaPrimitiveType
             } ?: error("PackageManager.getPackageInfoAsUser unavailable")
-            method.invoke(context.packageManager, packageName, PackageManager.GET_PERMISSIONS, uid / 100_000)
+            method.invoke(context.packageManager, packageName, PackageManager.GET_PERMISSIONS, userId)
                 as android.content.pm.PackageInfo
         }
         val permissions = packageInfo.requestedPermissions.orEmpty()
