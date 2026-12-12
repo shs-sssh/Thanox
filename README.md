@@ -2,17 +2,19 @@
 
 Independent LibXposed module for a selected set of Thanox system-management features.
 
-## Feature scope
+## Feature scope — exactly 11 home entries
 
-1. Background startup blocking
-2. Screen-off background cleanup with per-app keep-alive rules
-3. Cleanup after removing an app from Recents
-4. Per-app AppOps permission control
-5. Smart standby for apps moved to the background
-6. Wake-lock interception
-7. Dynamic shortcut cleanup
-8. Per-app sensor blocking (default, first six seconds, or always)
-9. Identity masking (Android ID, device identifiers, SIM and network identity)
+1. 后台启动 — Background startup blocking
+2. 后台运行 — Screen-off background cleanup and keep-alive rules
+3. 任务清理 — Cleanup after removing an app from Recents
+4. 权限管理 — Per-app AppOps permission control
+5. 乖巧模式 — Smart standby for apps moved to the background
+6. 唤醒拦截 — Wake-lock interception
+7. 净化快捷方式 — Dynamic shortcut cleanup
+8. 关闭传感器 — Per-app sensor blocking (default, first six seconds, or always)
+9. 隐匿 — Identity masking (Android ID, device identifiers, SIM and network identity)
+10. 隐藏应用列表 — Per-caller app visibility rules
+11. 查看全部应用 — Installed-app list, launch and App Info
 
 ## Architecture
 
