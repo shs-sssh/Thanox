@@ -458,7 +458,11 @@ internal class SystemServerHook(private val module: XposedModule) {
                 }
             }.getOrNull()
             if (cfg.taskSkipVpn && vpnActive == null) return
-            val packageUid = runCatching {\n                context.packageManager.javaClass.getMethod("getPackageUidAsUser", String::class.java, Int::class.javaPrimitiveType)\n                    .invoke(context.packageManager, pkg, userId) as Int\n            }.getOrElse { context.packageManager.getPackageUid(pkg, 0) }
+            val packageUid = runCatching {
+                context.packageManager.javaClass.getMethod(
+                    "getPackageUidAsUser", String::class.java, Int::class.javaPrimitiveType
+                ).invoke(context.packageManager, pkg, userId) as Int
+            }.getOrElse { context.packageManager.getPackageUid(pkg, 0) }
             val process = context.getSystemService(ActivityManager::class.java)?.runningAppProcesses
                 ?.firstOrNull { it.uid == packageUid }
             val state = FeaturePolicyEngine.CleanupContext(
