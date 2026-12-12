@@ -1,19 +1,19 @@
-name: Build Thanox Lite
+name: Build Thanox 11 Functions
 
 on:
   push:
     branches:
-      - standalone/thanox-lite
+      - standalone/thanox-11-functions
   pull_request:
     branches:
-      - standalone/thanox-lite
+      - standalone/thanox-11-functions
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: standalone-thanox-lite-${{ github.ref }}
+  group: standalone-thanox-11-functions-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,7 +44,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: thanox-lite-debug-${{ github.sha }}
+          name: thanox-11-functions-debug-${{ github.sha }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
