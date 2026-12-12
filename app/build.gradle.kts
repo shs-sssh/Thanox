@@ -4,22 +4,22 @@ plugins {
 }
 android {
     namespace = "com.shellsin.applistvisibility"
-    compileSdk = 37
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.shellsin.applistvisibility"
         minSdk = 26
-        targetSdk = 37
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
     }
     buildFeatures { compose = true }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
     kotlin {
         compilerOptions {
-            jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+            jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
         }
     }
     packaging { resources { merges += "META-INF/xposed/*" } }
