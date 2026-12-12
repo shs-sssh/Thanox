@@ -488,52 +488,70 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         else -> false
     }
 
+    fun packageEnabledConfig(
+        base: ThanoxFeatureConfig,
+        pkg: String,
+        enabled: Boolean
+    ): ThanoxFeatureConfig = when (entry) {
+        FeatureEntry.BACKGROUND_START -> base.copy(
+            backgroundStartBlocked = if (enabled) base.backgroundStartBlocked - pkg else base.backgroundStartBlocked + pkg,
+            backgroundStartAllowed = if (enabled) base.backgroundStartAllowed + pkg else base.backgroundStartAllowed - pkg
+        )
+        FeatureEntry.BACKGROUND_RUNNING -> base.copy(
+            backgroundRunningKeep = if (enabled) base.backgroundRunningKeep + pkg else base.backgroundRunningKeep - pkg
+        )
+        FeatureEntry.TASK_CLEANUP -> base.copy(
+            taskCleanupPackages = if (enabled) base.taskCleanupPackages + pkg else base.taskCleanupPackages - pkg
+        )
+        FeatureEntry.PERMISSIONS -> base.copy(
+            appOps = if (enabled) base.appOps + (pkg to base.appOps[pkg].orEmpty()) else base.appOps - pkg
+        )
+        FeatureEntry.SMART_STANDBY -> base.copy(
+            smartStandbyPackages = if (enabled) base.smartStandbyPackages + pkg else base.smartStandbyPackages - pkg
+        )
+        FeatureEntry.WAKE_LOCK -> base.copy(
+            wakeLockRules = if (enabled) {
+                val existing = base.wakeLockRules[pkg].orEmpty()
+                val appWide = WakeLockRule("*", -1, true)
+                base.wakeLockRules + (pkg to if (existing.any { it.tag == "*" && it.flags == -1 }) existing else existing + appWide)
+            } else base.wakeLockRules - pkg
+        )
+        FeatureEntry.SHORTCUTS -> base.copy(
+            shortcutPackages = if (enabled) base.shortcutPackages + pkg else base.shortcutPackages - pkg
+        )
+        FeatureEntry.SENSORS -> base.copy(
+            sensorModes = if (enabled) base.sensorModes + (pkg to FeaturePolicyEngine.SensorMode.ALWAYS.value) else base.sensorModes - pkg
+        )
+        FeatureEntry.PRIVACY -> {
+            val profiles = if (base.identityProfiles.any { it.id == "default" }) base.identityProfiles
+                else base.identityProfiles + IdentityProfile("default", "默认隐匿配置", emptyMap())
+            base.copy(
+                identityProfiles = profiles,
+                identityProfileByPackage = if (enabled) base.identityProfileByPackage + (pkg to "default")
+                    else base.identityProfileByPackage - pkg
+            )
+        }
+        else -> base
+    }
+
+    fun requestPackageScope(pkg: String) {
+        if (entry in listOf(FeatureEntry.SENSORS, FeatureEntry.PRIVACY, FeatureEntry.SMART_STANDBY)) {
+            ThanoxRemoteConfig.requestScope(pkg) { _, result -> message = "$pkg：$result" }
+        }
+    }
+
     fun setPackageEnabled(pkg: String, enabled: Boolean) {
-        val next = when (entry) {
-            FeatureEntry.BACKGROUND_START -> config.copy(
-                backgroundStartBlocked = if (enabled) config.backgroundStartBlocked - pkg else config.backgroundStartBlocked + pkg,
-                backgroundStartAllowed = if (enabled) config.backgroundStartAllowed + pkg else config.backgroundStartAllowed - pkg
-            )
-            FeatureEntry.BACKGROUND_RUNNING -> config.copy(
-                backgroundRunningKeep = if (enabled) config.backgroundRunningKeep + pkg else config.backgroundRunningKeep - pkg
-            )
-            FeatureEntry.TASK_CLEANUP -> config.copy(
-                taskCleanupPackages = if (enabled) config.taskCleanupPackages + pkg else config.taskCleanupPackages - pkg
-            )
-            FeatureEntry.PERMISSIONS -> config.copy(
-                appOps = if (enabled) config.appOps + (pkg to config.appOps[pkg].orEmpty()) else config.appOps - pkg
-            )
-            FeatureEntry.SMART_STANDBY -> config.copy(
-                smartStandbyPackages = if (enabled) config.smartStandbyPackages + pkg else config.smartStandbyPackages - pkg
-            )
-            FeatureEntry.WAKE_LOCK -> config.copy(
-                wakeLockRules = if (enabled) {
-                    val existing = config.wakeLockRules[pkg].orEmpty()
-                    val appWide = WakeLockRule("*", -1, true)
-                    config.wakeLockRules + (pkg to if (existing.any { it.tag == "*" && it.flags == -1 }) existing else existing + appWide)
-                } else config.wakeLockRules - pkg
-            )
-            FeatureEntry.SHORTCUTS -> config.copy(
-                shortcutPackages = if (enabled) config.shortcutPackages + pkg else config.shortcutPackages - pkg
-            )
-            FeatureEntry.SENSORS -> config.copy(
-                sensorModes = if (enabled) config.sensorModes + (pkg to FeaturePolicyEngine.SensorMode.ALWAYS.value) else config.sensorModes - pkg
-            )
-            FeatureEntry.PRIVACY -> {
-                val profiles = if (config.identityProfiles.any { it.id == "default" }) config.identityProfiles
-                    else config.identityProfiles + IdentityProfile("default", "默认隐匿配置", emptyMap())
-                config.copy(
-                    identityProfiles = profiles,
-                    identityProfileByPackage = if (enabled) config.identityProfileByPackage + (pkg to "default")
-                        else config.identityProfileByPackage - pkg
-                )
-            }
-            else -> config
+        persist(packageEnabledConfig(config, pkg, enabled))
+        if (enabled) requestPackageScope(pkg)
+    }
+
+    fun setPackagesEnabled(packages: Set<String>, enabled: Boolean) {
+        if (packages.isEmpty()) return
+        val next = packages.fold(config) { current, pkg ->
+            packageEnabledConfig(current, pkg, enabled)
         }
         persist(next)
-        if (enabled && entry in listOf(FeatureEntry.SENSORS, FeatureEntry.PRIVACY, FeatureEntry.SMART_STANDBY)) {
-            ThanoxRemoteConfig.requestScope(pkg) { _, result -> message = result }
-        }
+        if (enabled) packages.forEach(::requestPackageScope)
     }
 
     if (selectedApp != null) {
@@ -650,21 +668,26 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                 TextButton(onClick = { sortReverse = !sortReverse }) { Text(if (sortReverse) "↓" else "↑") }
             }
 
-            if (selectedForBatch.isNotEmpty()) {
-                BatchSelectionBar(
-                    count = selectedForBatch.size,
-                    onSelectAll = { selectedForBatch = visibleApps.map { it.packageName }.toSet() },
-                    onClear = { selectedForBatch = emptySet() },
-                    onEnable = {
-                        selectedForBatch.forEach { setPackageEnabled(it, true) }
-                        selectedForBatch = emptySet()
-                    },
-                    onDisable = {
-                        selectedForBatch.forEach { setPackageEnabled(it, false) }
-                        selectedForBatch = emptySet()
-                    }
-                )
-            }
+            BatchSelectionBar(
+                count = selectedForBatch.size,
+                visibleCount = visibleApps.size,
+                allVisibleSelected = visibleApps.isNotEmpty() &&
+                    visibleApps.all { it.packageName in selectedForBatch },
+                onSelectAll = { checked ->
+                    val visiblePackages = visibleApps.map { it.packageName }.toSet()
+                    selectedForBatch = if (checked) selectedForBatch + visiblePackages
+                        else selectedForBatch - visiblePackages
+                },
+                onClear = { selectedForBatch = emptySet() },
+                onEnable = {
+                    setPackagesEnabled(selectedForBatch, true)
+                    selectedForBatch = emptySet()
+                },
+                onDisable = {
+                    setPackagesEnabled(selectedForBatch, false)
+                    selectedForBatch = emptySet()
+                }
+            )
 
             Text(
                 "应用列表 · ${visibleApps.size}",
@@ -789,21 +812,28 @@ private fun featureTintForApp(app: HomeApp): Color =
 @Composable
 private fun BatchSelectionBar(
     count: Int,
-    onSelectAll: () -> Unit,
+    visibleCount: Int,
+    allVisibleSelected: Boolean,
+    onSelectAll: (Boolean) -> Unit,
     onClear: () -> Unit,
     onEnable: () -> Unit,
     onDisable: () -> Unit
 ) {
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("已选择 $count 个应用", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                TextButton(onClick = onSelectAll) { Text("全选") }
-                TextButton(onClick = onClear) { Text("清除") }
+                Checkbox(
+                    checked = allVisibleSelected,
+                    onCheckedChange = onSelectAll,
+                    enabled = visibleCount > 0
+                )
+                Text("全选当前列表（$visibleCount）", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text("已选 $count", style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = onClear, enabled = count > 0) { Text("清除") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onEnable) { Text("批量启用") }
-                TextButton(onClick = onDisable) { Text("批量停用") }
+                TextButton(onClick = onEnable, enabled = count > 0) { Text("批量启用") }
+                TextButton(onClick = onDisable, enabled = count > 0) { Text("批量停用") }
             }
         }
     }
