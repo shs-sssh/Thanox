@@ -23,9 +23,7 @@ class VisibilityModule : XposedModule() {
             if (config.sensorOffEnabled &&
                 (packageKey in config.sensorModes || pkg in config.sensorModes) ||
                 config.privacyEnabled &&
-                (packageKey in config.identityProfileByPackage || pkg in config.identityProfileByPackage) ||
-                config.smartStandbyEnabled && config.standbyUnbindServices &&
-                (packageKey in config.smartStandbyPackages || pkg in config.smartStandbyPackages)
+                (packageKey in config.identityProfileByPackage || pkg in config.identityProfileByPackage)
             ) {
                 AppProcessHooks(this, pkg, config).install(param.defaultClassLoader)
             }
