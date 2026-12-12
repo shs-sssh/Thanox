@@ -1420,20 +1420,20 @@ private fun AppFeatureDetailScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var message by remember(app.packageName, entry) { mutableStateOf("") }
-    var tag by remember(app.packageName) { mutableStateOf("") }
-    var flagsText by remember(app.packageName) { mutableStateOf("1") }
-    var shortcutLabel by remember(app.packageName) { mutableStateOf("") }
-    var shortcutRegex by remember(app.packageName) { mutableStateOf(false) }
+    var message by remember(app.key, entry) { mutableStateOf("") }
+    var tag by remember(app.key) { mutableStateOf("") }
+    var flagsText by remember(app.key) { mutableStateOf("1") }
+    var shortcutLabel by remember(app.key) { mutableStateOf("") }
+    var shortcutRegex by remember(app.key) { mutableStateOf(false) }
     var identityValues by remember(app.packageName, config.identityProfiles) {
         mutableStateOf(
             config.identityProfiles.firstOrNull { it.id == "default" }?.values.orEmpty().toMutableMap()
         )
     }
-    var appOps by remember(app.packageName) { mutableStateOf<List<AppOpItem>>(emptyList()) }
-    var scopeMessage by remember(app.packageName) { mutableStateOf("") }
+    var appOps by remember(app.key) { mutableStateOf<List<AppOpItem>>(emptyList()) }
+    var scopeMessage by remember(app.key) { mutableStateOf("") }
 
-    LaunchedEffect(app.packageName, entry) {
+    LaunchedEffect(app.key, entry) {
         if (entry == FeatureEntry.PERMISSIONS) appOps = declaredAppOps(context, app.packageName)
     }
 
@@ -1442,7 +1442,9 @@ private fun AppFeatureDetailScreen(
     }
 
     fun toggleSet(current: Set<String>, enabled: Boolean): Set<String> =
-        if (enabled) current + app.packageName else current - app.packageName
+        if (enabled) current + app.key else current - app.key
+
+    val appWakeLocks = observedWakeLocks.filter { it.packageName == app.key && it.userId == app.userId }
 
     fun requestScope() {
         ThanoxRemoteConfig.requestScope(app.packageName) { approved, result ->
@@ -1473,8 +1475,8 @@ private fun AppFeatureDetailScreen(
 
             when (entry) {
                 FeatureEntry.BACKGROUND_START -> {
-                    val blocked = app.packageName in config.backgroundStartBlocked
-                    val allowed = app.packageName in config.backgroundStartAllowed
+                    val blocked = app.key in config.backgroundStartBlocked
+                    val allowed = app.key in config.backgroundStartAllowed
                     Text("默认策略：允许。此设置只影响该应用作为后台启动目标时的处理。")
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("拦截该应用的后台启动", Modifier.weight(1f))
@@ -1482,8 +1484,8 @@ private fun AppFeatureDetailScreen(
                             checked = blocked,
                             onCheckedChange = {
                                 update(config.copy(
-                                    backgroundStartBlocked = if (it) config.backgroundStartBlocked + app.packageName else config.backgroundStartBlocked - app.packageName,
-                                    backgroundStartAllowed = config.backgroundStartAllowed - app.packageName
+                                    backgroundStartBlocked = if (it) config.backgroundStartBlocked + app.key else config.backgroundStartBlocked - app.key,
+                                    backgroundStartAllowed = config.backgroundStartAllowed - app.key
                                 ))
                             }
                         )
@@ -1494,8 +1496,8 @@ private fun AppFeatureDetailScreen(
                             checked = allowed,
                             onCheckedChange = {
                                 update(config.copy(
-                                    backgroundStartAllowed = if (it) config.backgroundStartAllowed + app.packageName else config.backgroundStartAllowed - app.packageName,
-                                    backgroundStartBlocked = config.backgroundStartBlocked - app.packageName
+                                    backgroundStartAllowed = if (it) config.backgroundStartAllowed + app.key else config.backgroundStartAllowed - app.key,
+                                    backgroundStartBlocked = config.backgroundStartBlocked - app.key
                                 ))
                             }
                         )
@@ -1509,18 +1511,18 @@ private fun AppFeatureDetailScreen(
                         Switch(allowed, onCheckedChange = { keepAllowed ->
                             update(config.copy(
                                 backgroundRunningCleanup = if (keepAllowed) {
-                                    config.backgroundRunningCleanup - app.packageName
+                                    config.backgroundRunningCleanup - app.key
                                 } else {
-                                    config.backgroundRunningCleanup + app.packageName
+                                    config.backgroundRunningCleanup + app.key
                                 },
-                                backgroundRunningKeep = config.backgroundRunningKeep - app.packageName
+                                backgroundRunningKeep = config.backgroundRunningKeep - app.key
                             ))
                         })
                     }
                     Text("默认允许应用在后台运行。关闭后，该应用会在息屏延迟结束或一键加速时按清理规则处理。")
                 }
                 FeatureEntry.TASK_CLEANUP -> {
-                    val selected = app.packageName in config.taskCleanupPackages
+                    val selected = app.key in config.taskCleanupPackages
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("从最近任务移除后清理", Modifier.weight(1f))
                         Switch(selected, onCheckedChange = {
@@ -1535,7 +1537,7 @@ private fun AppFeatureDetailScreen(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         appOps.forEach { op ->
-                            val mode = config.appOps[app.packageName]?.firstOrNull { it.op == op.code }?.mode ?: 3
+                            val mode = config.appOps[app.key]?.firstOrNull { it.op == op.code }?.mode ?: 3
                             val current = appOpModes.firstOrNull { it.value == mode } ?: appOpModes[3]
                             Card(Modifier.fillMaxWidth()) {
                                 Column(Modifier.fillMaxWidth().padding(10.dp)) {
@@ -1547,13 +1549,13 @@ private fun AppFeatureDetailScreen(
                                         Text("当前策略：${current.label}", Modifier.weight(1f))
                                         TextButton(onClick = {
                                             val nextMode = appOpModes[(appOpModes.indexOf(current) + 1) % appOpModes.size]
-                                            val rules = config.appOps[app.packageName].orEmpty()
+                                            val rules = config.appOps[app.key].orEmpty()
                                                 .filterNot { it.op == op.code } + AppOpRule(op.code, nextMode.value)
-                                            update(config.copy(appOps = config.appOps + (app.packageName to rules)))
+                                            update(config.copy(appOps = config.appOps + (app.key to rules)))
                                         }) { Text("切换模式") }
                                         TextButton(onClick = {
-                                            val rules = config.appOps[app.packageName].orEmpty().filterNot { it.op == op.code }
-                                            val next = if (rules.isEmpty()) config.appOps - app.packageName else config.appOps + (app.packageName to rules)
+                                            val rules = config.appOps[app.key].orEmpty().filterNot { it.op == op.code }
+                                            val next = if (rules.isEmpty()) config.appOps - app.key else config.appOps + (app.key to rules)
                                             update(config.copy(appOps = next))
                                         }) { Text("恢复默认") }
                                     }
@@ -1564,7 +1566,7 @@ private fun AppFeatureDetailScreen(
                     }
                 }
                 FeatureEntry.SMART_STANDBY -> {
-                    val selected = app.packageName in config.smartStandbyPackages
+                    val selected = app.key in config.smartStandbyPackages
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("加入乖巧模式", Modifier.weight(1f))
                         Switch(selected, onCheckedChange = {
@@ -1574,12 +1576,12 @@ private fun AppFeatureDetailScreen(
                     Text("后台操作由全局选项控制。建议先只启用“标记为非活跃”，再逐项测试停止服务。")
                 }
                 FeatureEntry.WAKE_LOCK -> {
-                    val wakeRules = config.wakeLockRules[app.packageName].orEmpty()
+                    val wakeRules = config.wakeLockRules[app.key].orEmpty()
                     Text("自动发现的唤醒锁（按标签和 flags 分别控制）")
-                    if (observedWakeLocks.isEmpty()) {
+                    if (appWakeLocks.isEmpty()) {
                         Text("该应用尚无唤醒锁观察记录。")
                     }
-                    observedWakeLocks.forEach { lock ->
+                    appWakeLocks.forEach { lock ->
                         val blocked = wakeRules.any { rule ->
                             rule.blocked && (rule.tag == "*" || rule.tag == lock.tag) &&
                                 (rule.flags == -1 || rule.flags == lock.flags)
@@ -1602,12 +1604,12 @@ private fun AppFeatureDetailScreen(
                                     Switch(
                                         checked = blocked,
                                         onCheckedChange = { shouldBlock ->
-                                            val observedKeys = observedWakeLocks.map { it.tag to it.flags }.toSet()
+                                            val observedKeys = appWakeLocks.map { it.tag to it.flags }.toSet()
                                             val preserved = wakeRules.filterNot { rule ->
                                                 (rule.tag == "*" && rule.flags == -1) ||
                                                     observedKeys.any { (tag, flags) -> rule.tag == tag && rule.flags == flags }
                                             }
-                                            val nextObserved = observedWakeLocks.mapNotNull { item ->
+                                            val nextObserved = appWakeLocks.mapNotNull { item ->
                                                 val isBlocked = if (item.tag == lock.tag && item.flags == lock.flags) {
                                                     shouldBlock
                                                 } else {
@@ -1620,8 +1622,8 @@ private fun AppFeatureDetailScreen(
                                             }
                                             val nextRules = preserved + nextObserved
                                             update(config.copy(
-                                                wakeLockRules = if (nextRules.isEmpty()) config.wakeLockRules - app.packageName
-                                                    else config.wakeLockRules + (app.packageName to nextRules)
+                                                wakeLockRules = if (nextRules.isEmpty()) config.wakeLockRules - app.key
+                                                    else config.wakeLockRules + (app.key to nextRules)
                                             ))
                                         }
                                     )
@@ -1636,15 +1638,15 @@ private fun AppFeatureDetailScreen(
                         val flags = parseFlags(flagsText)
                         if (tag.isBlank() || flags == null) message = "请填写有效标签和 flags"
                         else {
-                            val rules = config.wakeLockRules[app.packageName].orEmpty()
+                            val rules = config.wakeLockRules[app.key].orEmpty()
                                 .filterNot { it.tag == tag.trim() && it.flags == flags } +
                                 WakeLockRule(tag.trim(), flags, true)
-                            update(config.copy(wakeLockRules = config.wakeLockRules + (app.packageName to rules)))
+                            update(config.copy(wakeLockRules = config.wakeLockRules + (app.key to rules)))
                             tag = ""
                             message = "唤醒锁规则已添加"
                         }
                     }) { Text("添加拦截规则") }
-                    config.wakeLockRules[app.packageName].orEmpty().forEach { rule ->
+                    config.wakeLockRules[app.key].orEmpty().forEach { rule ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(if (rule.tag == "*") "全部唤醒锁" else rule.tag)
@@ -1654,14 +1656,14 @@ private fun AppFeatureDetailScreen(
                                 )
                             }
                             Switch(rule.blocked, onCheckedChange = { blocked ->
-                                val rows = config.wakeLockRules[app.packageName].orEmpty().map {
+                                val rows = config.wakeLockRules[app.key].orEmpty().map {
                                     if (it == rule) it.copy(blocked = blocked) else it
                                 }
-                                update(config.copy(wakeLockRules = config.wakeLockRules + (app.packageName to rows)))
+                                update(config.copy(wakeLockRules = config.wakeLockRules + (app.key to rows)))
                             })
                             TextButton(onClick = {
-                                val rows = config.wakeLockRules[app.packageName].orEmpty() - rule
-                                val next = if (rows.isEmpty()) config.wakeLockRules - app.packageName else config.wakeLockRules + (app.packageName to rows)
+                                val rows = config.wakeLockRules[app.key].orEmpty() - rule
+                                val next = if (rows.isEmpty()) config.wakeLockRules - app.key else config.wakeLockRules + (app.key to rows)
                                 update(config.copy(wakeLockRules = next))
                             }) { Text("删除") }
                         }
@@ -1670,7 +1672,7 @@ private fun AppFeatureDetailScreen(
                 FeatureEntry.SHORTCUTS -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("启用快捷方式净化", Modifier.weight(1f))
-                        Switch(app.packageName in config.shortcutPackages, onCheckedChange = {
+                        Switch(app.key in config.shortcutPackages, onCheckedChange = {
                             update(config.copy(shortcutPackages = toggleSet(config.shortcutPackages, it)))
                         })
                     }
@@ -1682,23 +1684,23 @@ private fun AppFeatureDetailScreen(
                     Button(onClick = {
                         if (shortcutLabel.isBlank()) message = "标签不能为空"
                         else {
-                            val previous = config.shortcutRules.firstOrNull { it.packageName == app.packageName }
-                                ?: ShortcutRule(app.packageName, emptySet(), emptySet())
+                            val previous = config.shortcutRules.firstOrNull { it.packageName == app.key }
+                                ?: ShortcutRule(app.key, emptySet(), emptySet())
                             val nextRule = if (shortcutRegex) previous.copy(labelRegexes = previous.labelRegexes + shortcutLabel.trim())
                                 else previous.copy(exactLabels = previous.exactLabels + shortcutLabel.trim())
-                            update(config.copy(shortcutRules = config.shortcutRules.filterNot { it.packageName == app.packageName } + nextRule))
+                            update(config.copy(shortcutRules = config.shortcutRules.filterNot { it.packageName == app.key } + nextRule))
                             shortcutLabel = ""
                             message = "快捷方式规则已添加"
                         }
                     }) { Text("添加标签规则") }
-                    val rule = config.shortcutRules.firstOrNull { it.packageName == app.packageName }
-                        ?: ShortcutRule(app.packageName, emptySet(), emptySet())
+                    val rule = config.shortcutRules.firstOrNull { it.packageName == app.key }
+                        ?: ShortcutRule(app.key, emptySet(), emptySet())
                     rule.exactLabels.forEach { label ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(label, Modifier.weight(1f))
                             TextButton(onClick = {
                                 val next = rule.copy(exactLabels = rule.exactLabels - label)
-                                update(config.copy(shortcutRules = config.shortcutRules.filterNot { it.packageName == app.packageName } + next))
+                                update(config.copy(shortcutRules = config.shortcutRules.filterNot { it.packageName == app.key } + next))
                             }) { Text("删除") }
                         }
                     }
@@ -1707,13 +1709,13 @@ private fun AppFeatureDetailScreen(
                             Text("正则：$pattern", Modifier.weight(1f))
                             TextButton(onClick = {
                                 val next = rule.copy(labelRegexes = rule.labelRegexes - pattern)
-                                update(config.copy(shortcutRules = config.shortcutRules.filterNot { it.packageName == app.packageName } + next))
+                                update(config.copy(shortcutRules = config.shortcutRules.filterNot { it.packageName == app.key } + next))
                             }) { Text("删除") }
                         }
                     }
                 }
                 FeatureEntry.SENSORS -> {
-                    val mode = config.sensorModes[app.packageName] ?: 0
+                    val mode = config.sensorModes[app.key] ?: 0
                     Text("传感器拦截模式")
                     listOf(
                         0 to "默认（不拦截）",
@@ -1723,7 +1725,7 @@ private fun AppFeatureDetailScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(title, Modifier.weight(1f))
                             Switch(mode == value, onCheckedChange = { checked ->
-                                val next = if (checked) config.sensorModes + (app.packageName to value) else config.sensorModes - app.packageName
+                                val next = if (checked) config.sensorModes + (app.packageName to value) else config.sensorModes - app.key
                                 update(config.copy(sensorModes = next))
                             })
                         }
