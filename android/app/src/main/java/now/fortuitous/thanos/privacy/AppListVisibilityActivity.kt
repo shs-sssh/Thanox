@@ -190,6 +190,41 @@ private fun AppListVisibilityScreen(
         }
     }
 
+    LaunchedEffect(page) {
+        when (page) {
+            VisibilityPage.APPS -> {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    val installed = context.packageManager.getInstalledApplications(0)
+                    apps.clear()
+                    apps.addAll(installed.map { info ->
+                        val packageInfo = runCatching {
+                            @Suppress("DEPRECATION")
+                            context.packageManager.getPackageInfo(info.packageName, 0)
+                        }.getOrNull()
+                        VisibilityApp(
+                            packageName = info.packageName,
+                            label = runCatching { info.loadLabel(context.packageManager).toString() }
+                                .getOrDefault(info.packageName),
+                            isSystem = info.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+                            firstInstallTime = packageInfo?.firstInstallTime ?: 0L,
+                            lastUpdateTime = packageInfo?.lastUpdateTime ?: 0L
+                        )
+                    }.distinctBy { it.packageName }
+                        .sortedWith(compareBy<VisibilityApp>({ it.label.lowercase() }, { it.packageName })))
+                }.onFailure {
+                    statusMessage = "读取应用列表失败：${it.message}"
+                }
+            }
+            VisibilityPage.LOGS -> {
+                logs = runCatching {
+                    ThanosManager.from(context).prefManager.getString(AppListVisibilityStore.LOG_KEY, "")
+                }.getOrDefault("无法读取日志")
+            }
+            else -> Unit
+        }
+    }
+
     val subPage = page == VisibilityPage.APPS || page == VisibilityPage.TEMPLATES
     val rootPages = listOf(VisibilityPage.HOME, VisibilityPage.LOGS, VisibilityPage.SETTINGS)
 
