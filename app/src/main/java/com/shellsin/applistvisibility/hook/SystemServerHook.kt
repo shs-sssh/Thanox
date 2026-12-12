@@ -290,7 +290,7 @@ internal class SystemServerHook(private val module: XposedModule) {
 
             val telephony = context.getSystemService(android.telephony.TelephonyManager::class.java)
             if (telephony != null) {
-                fun read(name: String, vararg args: Any): String? = runCatching {
+                fun read(manager: android.telephony.TelephonyManager, name: String, vararg args: Any): String? = runCatching {
                     val types = args.map { value ->
                         when (value) {
                             is Int -> Int::class.javaPrimitiveType!!
@@ -298,21 +298,52 @@ internal class SystemServerHook(private val module: XposedModule) {
                             else -> value.javaClass
                         }
                     }.toTypedArray()
-                    telephony.javaClass.getMethod(name, *types).invoke(telephony, *args) as? String
+                    manager.javaClass.getMethod(name, *types).invoke(manager, *args) as? String
                 }.getOrNull()
 
-                put("device_id", read("getDeviceId"))
-                put("line1_number", read("getLine1Number"))
-                put("sim_serial", read("getSimSerialNumber"))
-                put("sim_country_iso", read("getSimCountryIso"))
-                put("sim_operator", read("getSimOperator"))
-                put("sim_operator_name", read("getSimOperatorName"))
-                put("network_country_iso", read("getNetworkCountryIso"))
-                put("network_operator", read("getNetworkOperator"))
-                put("network_operator_name", read("getNetworkOperatorName"))
-                for (slot in 0..2) {
-                    put("imei_$slot", read("getImei", slot))
-                    put("meid_$slot", read("getMeid", slot))
+                put("device_id", read(telephony, "getDeviceId"))
+                put("line1_number", read(telephony, "getLine1Number"))
+                put("sim_serial", read(telephony, "getSimSerialNumber"))
+                put("sim_country_iso", read(telephony, "getSimCountryIso"))
+                put("network_country_iso", read(telephony, "getNetworkCountryIso"))
+
+                val subscriptions = runCatching {
+                    context.getSystemService(android.telephony.SubscriptionManager::class.java)
+                        ?.activeSubscriptionInfoList.orEmpty()
+                }.getOrDefault(emptyList())
+                subscriptions.forEach { subscription ->
+                    val subId = subscription.subscriptionId
+                    val slot = subscription.simSlotIndex
+                    val forSubscription = runCatching { telephony.createForSubscriptionId(subId) }
+                        .getOrDefault(telephony)
+                    fun putSubscription(name: String, method: String) {
+                        put("subscription_${subId}_$name", read(forSubscription, method))
+                    }
+                    values.put("subscription_${subId}_slot", slot)
+                    putSubscription("sim_operator", "getSimOperator")
+                    putSubscription("sim_operator_name", "getSimOperatorName")
+                    putSubscription("network_operator", "getNetworkOperator")
+                    putSubscription("network_operator_name", "getNetworkOperatorName")
+                    putSubscription("network_country_iso", "getNetworkCountryIso")
+                    putSubscription("sim_country_iso", "getSimCountryIso")
+                    put("imei_$slot", read(forSubscription, "getImei"))
+                    put("meid_$slot", read(forSubscription, "getMeid"))
+                    if (slot == 0 || !values.has("sim_operator")) {
+                        put("sim_operator", read(forSubscription, "getSimOperator"))
+                        put("sim_operator_name", read(forSubscription, "getSimOperatorName"))
+                        put("network_operator", read(forSubscription, "getNetworkOperator"))
+                        put("network_operator_name", read(forSubscription, "getNetworkOperatorName"))
+                    }
+                }
+                if (subscriptions.isEmpty()) {
+                    put("sim_operator", read(telephony, "getSimOperator"))
+                    put("sim_operator_name", read(telephony, "getSimOperatorName"))
+                    put("network_operator", read(telephony, "getNetworkOperator"))
+                    put("network_operator_name", read(telephony, "getNetworkOperatorName"))
+                    for (slot in 0..2) {
+                        put("imei_$slot", read(telephony, "getImei", slot))
+                        put("meid_$slot", read(telephony, "getMeid", slot))
+                    }
                 }
             }
 
