@@ -101,8 +101,13 @@ internal data class HomeApp(
     val fullUid: Int get() = userId * 100_000 + uid % 100_000
 }
 
-private fun loadHomeApps(context: android.content.Context): List<HomeApp> {
-    val snapshot = ConfigStore.installedApps(context)
+private suspend fun loadHomeApps(context: android.content.Context): List<HomeApp> {
+    var snapshot = emptyList<InstalledAppSnapshot>()
+    for (attempt in 0 until 6) {
+        snapshot = ConfigStore.installedApps(context)
+        if (snapshot.isNotEmpty()) break
+        delay(1_000L)
+    }
     if (snapshot.isNotEmpty()) {
         return snapshot.map { HomeApp(it.packageName, it.label, it.system, it.uid, it.userId) }
     }
