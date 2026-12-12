@@ -9,13 +9,19 @@ import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
 
 class VisibilityModule : XposedModule() {
+    @Volatile
+    private var systemServerProcess = false
+
     override fun onModuleLoaded(param: ModuleLoadedParam) {
-        XposedRuntime.init(LibXposed102Adapter(this), param.processName == "system_server")
-        log(Log.INFO, TAG, "Module loaded in ${param.processName}")
+        systemServerProcess = param.isSystemServer
+        XposedRuntime.init(LibXposed102Adapter(this), systemServerProcess)
+        log(Log.INFO, TAG, "Module loaded in ${param.processName}; systemServer=$systemServerProcess")
     }
 
     override fun onPackageLoaded(param: PackageLoadedParam) {
-        XposedRuntime.init(LibXposed102Adapter(this), false)
+        // Package callbacks may also arrive later in system_server. Do not reset
+        // the process-wide Thanox runtime flag to false for those callbacks.
+        XposedRuntime.init(LibXposed102Adapter(this), systemServerProcess)
         val pkg = param.packageName
         if (pkg == "com.shellsin.applistvisibility") return
         runCatching {
@@ -33,7 +39,8 @@ class VisibilityModule : XposedModule() {
 
     override fun onSystemServerStarting(param: SystemServerStartingParam) {
         log(Log.INFO, TAG, "system_server starting; API=$apiVersion")
-        SystemServerHook(this).start(param.classLoader)
+        runCatching { SystemServerHook(this).start(param.classLoader) }
+            .onFailure { log(Log.ERROR, TAG, "Unable to initialize system_server hooks", it) }
     }
 
     companion object {
