@@ -18,6 +18,9 @@ internal data class AppVisibilityAppConfig(
 )
 
 internal data class AppVisibilityConfig(
+    var detailLog: Boolean = false,
+    var maxLogSize: Int = 512,
+    var forceMountData: Boolean = true,
     val templates: LinkedHashMap<String, AppVisibilityTemplate> = linkedMapOf(),
     val scope: LinkedHashMap<String, AppVisibilityAppConfig> = linkedMapOf()
 )
@@ -44,6 +47,12 @@ internal object AppListVisibilityStore {
         }
     }
 
+    fun exportConfig(context: Context): String = encode(load(context))
+
+    fun importConfig(context: Context, json: String) {
+        save(context, decode(json))
+    }
+
     fun filterCount(context: Context): Int =
         runCatching {
             ThanosManager.from(context).prefManager.getInt(FILTER_COUNT_KEY, 0)
@@ -56,7 +65,11 @@ internal object AppListVisibilityStore {
 
     private fun decode(raw: String): AppVisibilityConfig {
         val root = JSONObject(raw)
-        val result = AppVisibilityConfig()
+        val result = AppVisibilityConfig(
+            detailLog = root.optBoolean("detailLog", false),
+            maxLogSize = root.optInt("maxLogSize", 512).coerceIn(64, 4096),
+            forceMountData = root.optBoolean("forceMountData", true)
+        )
         val templates = root.optJSONObject("templates") ?: JSONObject()
         templates.keys().forEach { name ->
             val item = templates.optJSONObject(name) ?: return@forEach
@@ -81,7 +94,11 @@ internal object AppListVisibilityStore {
     }
 
     private fun encode(config: AppVisibilityConfig): String {
-        val root = JSONObject().put("configVersion", 1)
+        val root = JSONObject()
+            .put("configVersion", 1)
+            .put("detailLog", config.detailLog)
+            .put("maxLogSize", config.maxLogSize.coerceIn(64, 4096))
+            .put("forceMountData", config.forceMountData)
         val templates = JSONObject()
         config.templates.forEach { (name, item) ->
             templates.put(
