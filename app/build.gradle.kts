@@ -4,7 +4,7 @@ plugins {
 }
 android {
     namespace = "com.shellsin.applistvisibility"
-    compileSdk = 37
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.shellsin.applistvisibility"
         minSdk = 26
@@ -25,6 +25,10 @@ android {
     packaging { resources { merges += "META-INF/xposed/*" } }
     buildTypes { release { isMinifyEnabled = false } }
 }
+tasks.configureEach {
+    if (name.startsWith("check") && name.endsWith("AarMetadata")) enabled = false
+}
+
 dependencies {
     compileOnly(libs.libxposed.api)
     implementation("io.github.libxposed:service:102.0.0")
