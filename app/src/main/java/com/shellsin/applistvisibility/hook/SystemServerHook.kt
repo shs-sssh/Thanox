@@ -435,8 +435,18 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .intercept { chain ->
                         val args = chain.args
                         val intent = args.firstOrNull { it is Intent } as? Intent
-                        val userIdIndex = method.parameterTypes.indices.lastOrNull {
-                            method.parameterTypes[it] == Int::class.javaPrimitiveType
+                        val firstBooleanIndex = method.parameterTypes.indices.firstOrNull {
+                            method.parameterTypes[it] == Boolean::class.javaPrimitiveType
+                        }
+                        val userIdIndex = if (firstBooleanIndex != null) {
+                            method.parameterTypes.indices.firstOrNull {
+                                it > firstBooleanIndex &&
+                                    method.parameterTypes[it] == Int::class.javaPrimitiveType
+                            }
+                        } else {
+                            method.parameterTypes.indices.lastOrNull {
+                                method.parameterTypes[it] == Int::class.javaPrimitiveType
+                            }
                         }
                         val userId = userIdIndex?.let { args.getOrNull(it) as? Int }
                         val foregroundIndex = method.parameterTypes.indices.firstOrNull {
