@@ -77,16 +77,45 @@ internal class SystemServerHook(private val module: XposedModule) {
     @Volatile private var featureConfigLoaded = false
     private var systemApps: Set<String> = emptySet()
 
+    private val startupScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val installInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val deferredInstallHookRegistered = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val installRetryScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val completedInstallers = ConcurrentHashMap.newKeySet<String>()
+
     fun start(loader: ClassLoader) {
         systemServerClassLoader = loader
+        if (!startupScheduled.compareAndSet(false, true)) return
+        Thread({
+            log(Log.INFO, "Waiting for Android system services before installing Thanox hooks")
+            val ready = ThanoxFrameworkCompat.awaitSystemReady(loader) { elapsed ->
+                log(Log.INFO, "Android system not ready after ${elapsed}ms; waiting for core services")
+            }
+            if (ready) {
+                installWhenReady(loader)
+            } else {
+                log(Log.ERROR, "Core system services did not become ready; hook installation deferred")
+                cleanupHandler.postDelayed({
+                    startupScheduled.set(false)
+                    start(loader)
+                }, 15_000L)
+            }
+        }, "ThanoxSystemServerInit").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun installWhenReady(loader: ClassLoader) {
+        if (installed || !installInProgress.compareAndSet(false, true)) return
         try {
             install(loader)
         } catch (error: Throwable) {
-            log(Log.WARN, "Initial install deferred: $error")
+            log(Log.WARN, "Initial install deferred until system context is ready: $error")
             registerDeferredInstall(loader)
-            installTaskRemovalHook(loader, null)
-            runCatching { installActiveServicesCapture(loader) }
-                .onFailure { log(Log.ERROR, "Early ActiveServices capture hook unavailable: $it") }
+            scheduleInstallRetry(loader)
+        } finally {
+            installInProgress.set(false)
         }
     }
 
@@ -113,18 +142,20 @@ internal class SystemServerHook(private val module: XposedModule) {
         )
         val failedInstallers = mutableListOf<String>()
         installers.forEach { (name, installFeature) ->
+            if (name in completedInstallers) return@forEach
             runCatching { installFeature() }
+                .onSuccess { completedInstallers += name }
                 .onFailure {
                     failedInstallers += name
                     log(Log.ERROR, "Unable to install $name hooks: $it")
                 }
         }
-        installed = true
-        val healthy = failedInstallers.isEmpty()
+        installed = failedInstallers.isEmpty()
+        val healthy = installed
         val statusMessage = if (healthy) {
             "system_server Hook 安装检查完成"
         } else {
-            "以下 Hook 安装失败：${failedInstallers.joinToString("、")}"
+            "以下 Hook 安装失败，稍后重试：${failedInstallers.joinToString("、")}"
         }
         lastHookHealthy = healthy
         lastHookStatusMessage = statusMessage
@@ -132,6 +163,20 @@ internal class SystemServerHook(private val module: XposedModule) {
         cleanupHandler.removeCallbacks(hookStatusHeartbeat)
         cleanupHandler.postDelayed(hookStatusHeartbeat, 60_000L)
         log(if (healthy) Log.INFO else Log.ERROR, statusMessage)
+        if (!healthy) scheduleInstallRetry(loader)
+    }
+
+    private fun scheduleInstallRetry(loader: ClassLoader) {
+        if (installed || !installRetryScheduled.compareAndSet(false, true)) return
+        cleanupHandler.postDelayed({
+            installRetryScheduled.set(false)
+            if (installed) return@postDelayed
+            if (!ThanoxFrameworkCompat.isSystemReady(loader)) {
+                scheduleInstallRetry(loader)
+                return@postDelayed
+            }
+            installWhenReady(loader)
+        }, 5_000L)
     }
 
     private fun getSystemContext(): Context? = runCatching {
@@ -143,6 +188,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     }.getOrNull()
 
     private fun registerDeferredInstall(loader: ClassLoader) {
+        if (!deferredInstallHookRegistered.compareAndSet(false, true)) return
         runCatching {
             val systemServer = loader.loadClass("com.android.server.SystemServer")
             val methods = systemServer.declaredMethods.filter { it.name == "startOtherServices" }
@@ -156,15 +202,13 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
                         val result = chain.proceed()
-                        if (!installed) {
-                            runCatching { install(loader) }
-                                .onFailure { log(Log.ERROR, "Deferred install failed: $it") }
-                        }
+                        if (!installed) installWhenReady(loader)
                         result
                     }
             }
             log(Log.INFO, "Deferred install hooks registered: ${methods.size}")
         }.onFailure {
+            deferredInstallHookRegistered.set(false)
             log(Log.ERROR, "Unable to register deferred install: $it")
         }
     }
@@ -1042,33 +1086,9 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.getOrNull()
 
     private fun findStartedSystemService(loader: ClassLoader, lifecycleClassName: String): Any? =
-        runCatching {
-            val localServices = loader.loadClass("com.android.server.LocalServices")
-            val managerClass = loader.loadClass("com.android.server.SystemServiceManager")
-            val getManager = localServices.getDeclaredMethod("getService", Class::class.java)
-                .apply { isAccessible = true }
-            val manager = getManager.invoke(null, managerClass)
-                ?: error("SystemServiceManager is not registered in LocalServices")
-            val servicesField = generateSequence(managerClass as Class<*>?) { it.superclass }
-                .mapNotNull { type -> runCatching { type.getDeclaredField("mServices") }.getOrNull() }
-                .firstOrNull() ?: error("SystemServiceManager.mServices unavailable")
-            servicesField.isAccessible = true
-            val lifecycleType = loader.loadClass(lifecycleClassName)
-            val lifecycle = (servicesField.get(manager) as? Iterable<*>)
-                ?.filterNotNull()?.firstOrNull { lifecycleType.isInstance(it) }
-                ?: return@runCatching null
-            val getter = generateSequence(lifecycle.javaClass as Class<*>?) { it.superclass }
-                .flatMap { it.declaredMethods.asSequence() }
-                .firstOrNull { it.name == "getService" && it.parameterTypes.isEmpty() }
-            val service = getter?.let { method ->
-                method.isAccessible = true
-                runCatching { method.invoke(lifecycle) }.getOrNull()
-            }
-            service ?: generateSequence(lifecycle.javaClass as Class<*>?) { it.superclass }
-                .mapNotNull { type -> runCatching { type.getDeclaredField("mService") }.getOrNull() }
-                .firstOrNull()?.apply { isAccessible = true }?.get(lifecycle)
-        }.onFailure { log(Log.WARN, "Unable to discover $lifecycleClassName from SystemServiceManager: $it") }
-            .getOrNull()
+        ThanoxFrameworkCompat.findStartedSystemService(loader, lifecycleClassName) {
+            log(Log.WARN, it)
+        }
 
     private fun installActiveServicesCapture(loader: ClassLoader) {
         val existingAms = findStartedSystemService(
