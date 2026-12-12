@@ -355,9 +355,8 @@ internal class SystemServerHook(private val module: XposedModule) {
     private fun isHomeCaller(context: Context, uid: Int): Boolean = runCatching {
         val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
             .addCategory(android.content.Intent.CATEGORY_HOME)
-        val home = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
-            ?: return false
-        context.packageManager.getPackageUid(home, 0) == uid
+        val home = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName.orEmpty()
+        home.isNotBlank() && context.packageManager.getPackageUid(home, 0) == uid
     }.getOrDefault(false)
 
     private fun registerFeatureConfigObserver(context: Context) {
