@@ -811,6 +811,21 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Text(
+                    if (ConfigStore.isHookActive(context)) {
+                        "system_server Hook：运行中"
+                    } else {
+                        "system_server Hook：未运行或心跳已过期"
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Text(
+                    ConfigStore.hookStatusMessage(context),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             Text(
