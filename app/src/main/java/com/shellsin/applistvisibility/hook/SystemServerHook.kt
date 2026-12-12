@@ -402,19 +402,33 @@ internal class SystemServerHook(private val module: XposedModule) {
         val cfg = currentFeatureConfig(context)
         if (!cfg.backgroundRunningEnabled) return
         runCatching {
-            val activityManager = context.getSystemService(ActivityManager::class.java) ?: return
+            val activityManager = context.getSystemService(ActivityManager::class.java)
+                ?: error("ActivityManager unavailable")
             val notifications = runCatching {
-                context.getSystemService(NotificationManager::class.java)?.activeNotifications
-                    ?.mapTo(hashSetOf()) { it.packageName }.orEmpty()
-            }.getOrDefault(emptySet())
+                val manager = context.getSystemService(NotificationManager::class.java)
+                    ?: error("NotificationManager unavailable")
+                manager.activeNotifications.mapTo(hashSetOf()) { it.packageName }
+            }.getOrNull()
+            if (cfg.skipNotifications && notifications == null) {
+                log(Log.WARN, "Skip cleanup pass: notification state unavailable")
+                return@runCatching
+            }
             val recent = runCatching {
                 @Suppress("DEPRECATION")
                 activityManager.getRecentTasks(200, 0).mapNotNullTo(hashSetOf()) {
                     it.baseIntent?.component?.packageName ?: it.baseIntent?.getPackage()
                 }
-            }.getOrDefault(emptySet())
+            }.getOrNull()
+            if (cfg.skipRecentTasks && recent == null) {
+                log(Log.WARN, "Skip cleanup pass: recent-task state unavailable")
+                return@runCatching
+            }
             val audioUids = activePlaybackUids(context)
-            val processes = activityManager.runningAppProcesses.orEmpty()
+            if (cfg.skipAudioFocus && audioUids == null) {
+                log(Log.WARN, "Skip cleanup pass: active-audio state unavailable")
+                return@runCatching
+            }
+            val processes = activityManager.runningAppProcesses ?: return@runCatching
             var cleaned = 0
             processes.filter { it.uid >= 10_000 }.forEach { process ->
                 val userId = android.os.UserHandle.getUserId(process.uid)
@@ -422,9 +436,9 @@ internal class SystemServerHook(private val module: XposedModule) {
                     val state = FeaturePolicyEngine.CleanupContext(
                         packageRef = PackageUser(pkg, userId),
                         isForeground = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE,
-                        hasAudioFocus = process.uid in audioUids,
-                        hasNotification = pkg in notifications,
-                        hasRecentTask = pkg in recent,
+                        hasAudioFocus = process.uid in audioUids.orEmpty(),
+                        hasNotification = pkg in notifications.orEmpty(),
+                        hasRecentTask = pkg in recent.orEmpty(),
                         isSystemOrCritical = process.uid < 10_000,
                         hasForegroundService = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
                     )
@@ -438,14 +452,14 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.onFailure { log(Log.ERROR, "Screen-off cleanup failed safely: $it") }
     }
 
-    private fun activePlaybackUids(context: Context): Set<Int> = runCatching {
-        val audio = context.getSystemService(AudioManager::class.java) ?: return emptySet()
+    private fun activePlaybackUids(context: Context): Set<Int>? = runCatching {
+        val audio = context.getSystemService(AudioManager::class.java) ?: error("AudioManager unavailable")
         val configs = audio.javaClass.getMethod("getActivePlaybackConfigurations").invoke(audio) as? List<*>
-            ?: return emptySet()
+            ?: error("Active playback list unavailable")
         configs.mapNotNullTo(hashSetOf()) { item ->
             item?.javaClass?.getMethod("getClientUid")?.invoke(item) as? Int
         }
-    }.getOrDefault(emptySet())
+    }.getOrNull()
 
     private fun registerFeatureConfigObserver(context: Context) {
         runCatching {
