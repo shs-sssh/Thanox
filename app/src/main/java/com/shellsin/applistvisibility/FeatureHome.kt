@@ -1588,6 +1588,7 @@ private fun AppFeatureDetailScreen(
                             checked = blocked,
                             onCheckedChange = {
                                 update(config.copy(
+                                    backgroundStartEnabled = true,
                                     backgroundStartBlocked = if (it) config.backgroundStartBlocked + app.key else config.backgroundStartBlocked - app.key,
                                     backgroundStartAllowed = config.backgroundStartAllowed - app.key
                                 ))
@@ -1600,6 +1601,7 @@ private fun AppFeatureDetailScreen(
                             checked = allowed,
                             onCheckedChange = {
                                 update(config.copy(
+                                    backgroundStartEnabled = true,
                                     backgroundStartAllowed = if (it) config.backgroundStartAllowed + app.key else config.backgroundStartAllowed - app.key,
                                     backgroundStartBlocked = config.backgroundStartBlocked - app.key
                                 ))
@@ -1614,6 +1616,7 @@ private fun AppFeatureDetailScreen(
                         Text("允许后台运行", Modifier.weight(1f))
                         Switch(allowed, onCheckedChange = { keepAllowed ->
                             update(config.copy(
+                                backgroundRunningEnabled = true,
                                 backgroundRunningCleanup = if (keepAllowed) {
                                     config.backgroundRunningCleanup - app.key
                                 } else {
@@ -1630,7 +1633,7 @@ private fun AppFeatureDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("从最近任务移除后清理", Modifier.weight(1f))
                         Switch(selected, onCheckedChange = {
-                            update(config.copy(taskCleanupPackages = toggleSet(config.taskCleanupPackages, it)))
+                            update(config.copy(taskCleanupEnabled = true, taskCleanupPackages = toggleSet(config.taskCleanupPackages, it)))
                         })
                     }
                 }
@@ -1655,7 +1658,7 @@ private fun AppFeatureDetailScreen(
                                             val nextMode = appOpModes[(appOpModes.indexOf(current) + 1) % appOpModes.size]
                                             val rules = config.appOps[app.key].orEmpty()
                                                 .filterNot { it.op == op.code } + AppOpRule(op.code, nextMode.value)
-                                            update(config.copy(appOps = config.appOps + (app.key to rules)))
+                                            update(config.copy(appOpsEnabled = true, appOps = config.appOps + (app.key to rules)))
                                         }) { Text("切换模式") }
                                         TextButton(onClick = {
                                             val rules = config.appOps[app.key].orEmpty().filterNot { it.op == op.code }
@@ -1674,7 +1677,7 @@ private fun AppFeatureDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("加入乖巧模式", Modifier.weight(1f))
                         Switch(selected, onCheckedChange = {
-                            update(config.copy(smartStandbyPackages = toggleSet(config.smartStandbyPackages, it)))
+                            update(config.copy(smartStandbyEnabled = true, smartStandbyPackages = toggleSet(config.smartStandbyPackages, it)))
                         })
                     }
                     Text("后台操作由全局选项控制。建议先只启用“标记为非活跃”，再逐项测试停止服务。")
@@ -1726,6 +1729,7 @@ private fun AppFeatureDetailScreen(
                                             }
                                             val nextRules = preserved + nextObserved
                                             update(config.copy(
+                                                wakeLockEnabled = true,
                                                 wakeLockRules = if (nextRules.isEmpty()) config.wakeLockRules - app.key
                                                     else config.wakeLockRules + (app.key to nextRules)
                                             ))
@@ -1745,7 +1749,7 @@ private fun AppFeatureDetailScreen(
                             val rules = config.wakeLockRules[app.key].orEmpty()
                                 .filterNot { it.tag == tag.trim() && it.flags == flags } +
                                 WakeLockRule(tag.trim(), flags, true)
-                            update(config.copy(wakeLockRules = config.wakeLockRules + (app.key to rules)))
+                            update(config.copy(wakeLockEnabled = true, wakeLockRules = config.wakeLockRules + (app.key to rules)))
                             tag = ""
                             message = "唤醒锁规则已添加"
                         }
@@ -1777,7 +1781,7 @@ private fun AppFeatureDetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("启用快捷方式净化", Modifier.weight(1f))
                         Switch(app.key in config.shortcutPackages, onCheckedChange = {
-                            update(config.copy(shortcutPackages = toggleSet(config.shortcutPackages, it)))
+                            update(config.copy(shortcutCleanerEnabled = true, shortcutPackages = toggleSet(config.shortcutPackages, it)))
                         })
                     }
                     OutlinedTextField(shortcutLabel, { shortcutLabel = it }, Modifier.fillMaxWidth(), label = { Text(if (shortcutRegex) "正则表达式" else "精确标签") })
@@ -1792,7 +1796,7 @@ private fun AppFeatureDetailScreen(
                                 ?: ShortcutRule(app.key, emptySet(), emptySet())
                             val nextRule = if (shortcutRegex) previous.copy(labelRegexes = previous.labelRegexes + shortcutLabel.trim())
                                 else previous.copy(exactLabels = previous.exactLabels + shortcutLabel.trim())
-                            update(config.copy(shortcutRules = config.shortcutRules.filterNot { it.packageName == app.key } + nextRule))
+                            update(config.copy(shortcutCleanerEnabled = true, shortcutRules = config.shortcutRules.filterNot { it.packageName == app.key } + nextRule))
                             shortcutLabel = ""
                             message = "快捷方式规则已添加"
                         }
@@ -1830,7 +1834,7 @@ private fun AppFeatureDetailScreen(
                             Text(title, Modifier.weight(1f))
                             Switch(mode == value, onCheckedChange = { checked ->
                                 val next = if (checked) config.sensorModes + (app.key to value) else config.sensorModes - app.key
-                                update(config.copy(sensorModes = next))
+                                update(config.copy(sensorOffEnabled = true, sensorModes = next))
                             })
                         }
                     }
