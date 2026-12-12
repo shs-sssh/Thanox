@@ -60,6 +60,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         installBackgroundStartHooks(loader, context)
         installTaskRemovalHook(loader, context)
         installWakeLockHook(loader, context)
+        installAppOpsHook(loader, context)
         installArchivedPackageHook(loader, context)
         installPlatformCompatHook(loader, context)
         registerConfigObserver(context)
@@ -374,6 +375,43 @@ internal class SystemServerHook(private val module: XposedModule) {
 
 
 
+
+
+    private fun installAppOpsHook(loader: ClassLoader, context: Context) {
+        runCatching {
+            val service = loader.loadClass("com.android.server.appop.AppOpsService")
+            val methods = service.declaredMethods.filter { method ->
+                method.name in setOf("checkOperation", "checkOperationUnchecked", "checkOperationRaw", "noteOperation") &&
+                    method.returnType == Int::class.javaPrimitiveType &&
+                    method.parameterTypes.size >= 3 &&
+                    method.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                    method.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    method.parameterTypes[2] == String::class.java
+            }
+            if (methods.isEmpty()) error("No compatible AppOps check methods found")
+            methods.forEach { method ->
+                method.isAccessible = true
+                module.hook(method)
+                    .setPriority(XposedInterface.PRIORITY_HIGHEST)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val args = chain.args
+                        val op = args.getOrNull(0) as? Int
+                        val uid = args.getOrNull(1) as? Int
+                        val pkg = args.getOrNull(2) as? String
+                        val mode = if (op != null && uid != null && !pkg.isNullOrBlank()) {
+                            FeaturePolicyEngine.appOpMode(
+                                currentFeatureConfig(context),
+                                PackageUser(pkg, android.os.UserHandle.getUserId(uid)),
+                                op
+                            )
+                        } else null
+                        if (mode != null) mode else chain.proceed()
+                    }
+            }
+            log(Log.INFO, "AppOps permission hooks installed: ${methods.size}")
+        }.onFailure { log(Log.WARN, "AppOps hooks unavailable: $it") }
+    }
 
     private fun installWakeLockHook(loader: ClassLoader, context: Context) {
         runCatching {
