@@ -40,7 +40,6 @@ object FeaturePolicyEngine {
         if (!config.backgroundStartEnabled || request.isExplicitUserLaunch) return false
         val shellOrRoot = request.callerUid == 0 || request.callerUid == 2000
         if (request.isSystemCaller && !shellOrRoot) return false
-        if (request.callerUid < 10_000 && !shellOrRoot && request.isSystemCaller) return false
         if (request.targetIsSystemOrCritical || request.targetUid?.rem(100_000)?.let { it < 10_000 } == true) return false
         if (request.targetUid != null && request.targetUid == request.callerUid) return false
         if (request.callerPackages.any { it in config.backgroundStartAllowed }) return false
