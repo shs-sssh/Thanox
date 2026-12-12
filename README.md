@@ -1,25 +1,36 @@
-[![Channel](https://img.shields.io/badge/Follow-Telegram-blue.svg?logo=telegram)](https://t.me/thanox_mod)
-[![Download](https://img.shields.io/github/downloads/tornaco/thanox/total)](https://github.com/Tornaco/Thanox/releases)
-[![Size](https://img.shields.io/github/languages/code-size/tornaco/thanox)](https://github.com/Tornaco/Thanox)
+# App List Visibility
 
+Standalone LSPosed module for per-caller package visibility rules.
 
-## Thanox
-**Thanox**的名字灵感来自(The name of **Thanox** is inspired by) [Thanos😈](https://en.wikipedia.org/wiki/Thanos) + [Xposed🧩](https://en.wikipedia.org/wiki/Xposed) 
+This branch is an independent Android project. It contains no Thanox source modules, no Thanox Gradle settings, and no private Thanox-Internal submodule.
 
-### Android版本支持
-目前已支持 Android 16
+## Included in this first port
 
+- LibXposed API 101 module entry, scoped to the special `system` process.
+- Android 11–12 `AppsFilter.shouldFilterApplication` hook.
+- Android 13+ `AppsFilterBase/AppsFilterImpl.shouldFilterApplication` hook.
+- Rule order retained from the current implementation: protected packages, module self-visibility, caller rule lookup, whitelist system-app exception, extra list, templates, final whitelist result.
+- Compose manager: installed-app list, caller blacklist/whitelist rules, extra package list, templates, diagnostics, and settings.
+- Device-protected configuration store and UID-checked ContentProvider bridge between the manager app and `system_server`.
+- Optional archived-package filtering and App Data Isolation compatibility hook.
+- GitHub Actions build without private tokens or submodules.
 
-### 激活方式
-- 推荐使用Xposed框架（LSP等）激活 ✅
-- 也可以使用Magisk补丁激活（当前不维护）
-- 当前已支持使用Shizuku激活 
+## Build
 
-> [!TIP]
-> Shizuku模式功能较少，在App设置里一直点核心信息可选择该模式
+Requires JDK 21 and Android SDK 36.
 
+```sh
+./gradlew :app:assembleDebug
+```
 
-## 文档 (Documents)
+APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
-[介绍与教程 (Intro & Guide)](https://tornaco.github.io/Thanox-Docs/)
+## Activate
 
+1. Install the APK.
+2. Enable it in a LibXposed-compatible LSPosed framework.
+3. Apply the module to the special `system` scope.
+4. Reboot and open the manager app.
+5. Add rules under **应用规则**.
+
+This is the first independent port. Build validation and device tests are still required before relying on the filtering behavior.

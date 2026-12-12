@@ -1,0 +1,358 @@
+package com.shellsin.applistvisibility.hook
+
+import android.content.ContentObserver
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.net.Uri
+import android.os.Binder
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.shellsin.applistvisibility.ConfigStore
+import com.shellsin.applistvisibility.VisibilityConfig
+import com.shellsin.applistvisibility.VisibilityConfigCodec
+import io.github.libxposed.api.XposedInterface.ExceptionMode
+import io.github.libxposed.api.XposedModule
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+internal class SystemServerHook(private val module: XposedModule) {
+    private val config = AtomicReference(VisibilityConfig())
+    private val filterCount = AtomicInteger(0)
+    private val lastLoggedCaller = AtomicReference<String?>(null)
+    @Volatile private var installed = false
+    @Volatile private var configLoaded = false
+    private var systemApps: Set<String> = emptySet()
+
+    fun start(loader: ClassLoader) {
+        try {
+            install(loader)
+        } catch (error: Throwable) {
+            log(Log.WARN, "Initial install deferred: $error")
+            registerDeferredInstall(loader)
+        }
+    }
+
+    private fun install(loader: ClassLoader) {
+        if (installed) return
+        val context = getSystemContext() ?: error("system context is not ready")
+        systemApps = loadSystemApps(context)
+        installPackageVisibilityHook(loader, context)
+        installArchivedPackageHook(loader, context)
+        installPlatformCompatHook(loader, context)
+        registerConfigObserver(context)
+        installed = true
+        reportHookStatus(context, true)
+        log(Log.INFO, "System-server hooks installed")
+    }
+
+    private fun getSystemContext(): Context? = runCatching {
+        val activityThread = Class.forName("android.app.ActivityThread")
+        val thread = activityThread.getDeclaredMethod("currentActivityThread")
+            .apply { isAccessible = true }.invoke(null) ?: return null
+        activityThread.getDeclaredMethod("getSystemContext")
+            .apply { isAccessible = true }.invoke(thread) as? Context
+    }.getOrNull()
+
+    private fun registerDeferredInstall(loader: ClassLoader) {
+        runCatching {
+            val systemServer = loader.loadClass("com.android.server.SystemServer")
+            val methods = systemServer.declaredMethods.filter { it.name == "startOtherServices" }
+            if (methods.isEmpty()) {
+                log(Log.ERROR, "No SystemServer.startOtherServices method found")
+                return
+            }
+            methods.forEach { method ->
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        if (!installed) {
+                            runCatching { install(loader) }
+                                .onFailure { log(Log.ERROR, "Deferred install failed: $it") }
+                        }
+                        result
+                    }
+            }
+            log(Log.INFO, "Deferred install hooks registered: ${methods.size}")
+        }.onFailure {
+            log(Log.ERROR, "Unable to register deferred install: $it")
+        }
+    }
+
+    private fun installPackageVisibilityHook(loader: ClassLoader, context: Context) {
+        val method = findPackageFilterMethod(loader)
+            ?: error("AppsFilter.shouldFilterApplication was not found")
+        val modern = method.parameterTypes.size == 5
+        method.isAccessible = true
+
+        module.hook(method)
+            .setPriority(module.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                try {
+                    val args = chain.args
+                    val uid = (if (modern) args[1] else args[0]) as? Int
+                    if (uid == null || uid == SYSTEM_UID) {
+                        chain.proceed()
+                    } else {
+                        val snapshot = if (modern) args[0] else null
+                        val target = packageNameOf(args[if (modern) 3 else 2])
+                        val callers = packagesForUid(snapshot, uid, context)
+                        val cfg = currentConfig(context)
+                        val caller = callers.firstOrNull { name ->
+                            target != null && VisibilityConfigCodec.shouldHide(cfg, name, target, systemApps)
+                        }
+                        if (caller != null && target != null) {
+                            onFiltered(context, caller, target, cfg.detailLog)
+                            true
+                        } else {
+                            chain.proceed()
+                        }
+                    }
+                } catch (error: Throwable) {
+                    log(Log.ERROR, "Package visibility hook failed: $error")
+                    chain.proceed()
+                }
+            }
+
+        log(Log.INFO, "Hooked ${method.declaringClass.name}.${method.name} (${method.parameterTypes.size} args)")
+    }
+
+    private fun findPackageFilterMethod(loader: ClassLoader): Method? {
+        val candidates = listOf(
+            "com.android.server.pm.AppsFilterBase",
+            "com.android.server.pm.AppsFilterImpl",
+            "com.android.server.pm.AppsFilter"
+        )
+        for (name in candidates) {
+            val type = runCatching { loader.loadClass(name) }.getOrNull() ?: continue
+            for (clazz in generateSequence(type) { it.superclass }) {
+                for (method in clazz.declaredMethods) {
+                    if (method.name != "shouldFilterApplication" ||
+                        method.returnType != Boolean::class.javaPrimitiveType
+                    ) continue
+                    val p = method.parameterTypes
+                    if (p.size == 5 && p[1] == Int::class.javaPrimitiveType &&
+                        p[4] == Int::class.javaPrimitiveType
+                    ) return method
+                    if (p.size == 3 && p[0] == Int::class.javaPrimitiveType) return method
+                }
+            }
+        }
+        return null
+    }
+
+    private fun packagesForUid(snapshot: Any?, uid: Int, context: Context): Array<String> {
+        if (snapshot != null) invokePackagesForUid(snapshot, uid)?.let { return it }
+        return runCatching {
+            val pm = context.packageManager
+            val method = pm.javaClass.getMethod("getPackagesForUid", Int::class.javaPrimitiveType)
+            @Suppress("UNCHECKED_CAST")
+            method.invoke(pm, uid) as? Array<String>
+        }.getOrNull() ?: emptyArray()
+    }
+
+    private fun invokePackagesForUid(snapshot: Any, uid: Int): Array<String>? {
+        for (type in generateSequence(snapshot.javaClass) { it.superclass }) {
+            val method = type.declaredMethods.firstOrNull {
+                it.name == "getPackagesForUid" &&
+                    it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == Int::class.javaPrimitiveType
+            } ?: continue
+            return runCatching {
+                method.isAccessible = true
+                @Suppress("UNCHECKED_CAST")
+                method.invoke(snapshot, uid) as? Array<String>
+            }.getOrNull()
+        }
+        return null
+    }
+
+    private fun packageNameOf(state: Any?): String? {
+        if (state == null) return null
+        for (type in generateSequence(state.javaClass) { it.superclass }) {
+            val method = type.declaredMethods.firstOrNull {
+                it.name == "getPackageName" && it.parameterTypes.isEmpty()
+            }
+            if (method != null) {
+                val value = runCatching {
+                    method.isAccessible = true
+                    method.invoke(state) as? String
+                }.getOrNull()
+                if (!value.isNullOrBlank()) return value
+            }
+        }
+        for (fieldName in listOf("mName", "name")) {
+            for (type in generateSequence(state.javaClass) { it.superclass }) {
+                val field: Field = runCatching { type.getDeclaredField(fieldName) }.getOrNull() ?: continue
+                val value = runCatching {
+                    field.isAccessible = true
+                    field.get(state) as? String
+                }.getOrNull()
+                if (!value.isNullOrBlank()) return value
+            }
+        }
+        return null
+    }
+
+    private fun installArchivedPackageHook(loader: ClassLoader, context: Context) {
+        runCatching {
+            val pms = loader.loadClass("com.android.server.pm.PackageManagerService")
+            val method = generateSequence(pms) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull {
+                    it.name == "getArchivedPackageInternal" &&
+                        it.parameterTypes.isNotEmpty() && it.returnType != Void.TYPE
+                } ?: return
+            method.isAccessible = true
+            module.hook(method)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
+                    try {
+                        val uid = Binder.getCallingUid()
+                        val target = chain.args.firstOrNull() as? String
+                        val callers = packagesForUid(null, uid, context)
+                        val cfg = currentConfig(context)
+                        val caller = callers.firstOrNull { name ->
+                            uid != SYSTEM_UID && target != null &&
+                                VisibilityConfigCodec.shouldHide(cfg, name, target, systemApps)
+                        }
+                        if (caller != null && target != null) {
+                            onFiltered(context, caller, target, cfg.detailLog)
+                            null
+                        } else {
+                            chain.proceed()
+                        }
+                    } catch (error: Throwable) {
+                        log(Log.ERROR, "Archived package hook failed: $error")
+                        chain.proceed()
+                    }
+                }
+        }.onFailure {
+            log(Log.WARN, "Archived-package hook unavailable: $it")
+        }
+    }
+
+    private fun installPlatformCompatHook(loader: ClassLoader, context: Context) {
+        runCatching {
+            val compat = loader.loadClass("com.android.server.compat.PlatformCompat")
+            val method = compat.declaredMethods.firstOrNull {
+                it.name == "isChangeEnabled" && it.parameterTypes.size >= 2 &&
+                    it.parameterTypes[0] == Long::class.javaPrimitiveType &&
+                    ApplicationInfo::class.java.isAssignableFrom(it.parameterTypes[1])
+            } ?: return
+            method.isAccessible = true
+            module.hook(method)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
+                    try {
+                        val cfg = currentConfig(context)
+                        val changeId = (chain.getArg(0) as Number).toLong()
+                        val appInfo = chain.getArg(1) as? ApplicationInfo
+                        if (cfg.forceMountData && changeId == APP_DATA_ISOLATION_CHANGE_ID &&
+                            appInfo != null
+                        ) {
+                            val callers = packagesForUid(null, appInfo.uid, context)
+                            if (callers.any { it in cfg.scope.keys } &&
+                                readSystemProperty(APP_DATA_ISOLATION_PROPERTY, true)
+                            ) true else chain.proceed()
+                        } else {
+                            chain.proceed()
+                        }
+                    } catch (error: Throwable) {
+                        log(Log.ERROR, "PlatformCompat hook failed: $error")
+                        chain.proceed()
+                    }
+                }
+        }.onFailure {
+            log(Log.WARN, "PlatformCompat hook unavailable: $it")
+        }
+    }
+
+    private fun registerConfigObserver(context: Context) {
+        runCatching {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean, uri: Uri?) {
+                    reloadConfig(context)
+                }
+            }
+            context.contentResolver.registerContentObserver(ConfigStore.CONFIG_URI, false, observer)
+            reloadConfig(context)
+        }.onFailure {
+            log(Log.WARN, "Unable to register config observer: $it")
+        }
+    }
+
+    private fun currentConfig(context: Context): VisibilityConfig {
+        if (!configLoaded) reloadConfig(context)
+        return config.get()
+    }
+
+    private fun reloadConfig(context: Context) {
+        runCatching {
+            val result = context.contentResolver.call(ConfigStore.CONFIG_URI, "getConfig", null, null)
+            config.set(VisibilityConfigCodec.decode(result?.getString("json")))
+            configLoaded = true
+        }.onFailure {
+            log(Log.WARN, "Configuration read failed; will retry: $it")
+        }
+    }
+
+    private fun reportHookStatus(context: Context, active: Boolean) {
+        runCatching {
+            val extras = android.os.Bundle().apply { putBoolean("active", active) }
+            context.contentResolver.call(ConfigStore.CONFIG_URI, "setHookStatus", null, extras)
+        }.onFailure {
+            log(Log.WARN, "Unable to report hook status: $it")
+        }
+    }
+
+    private fun onFiltered(context: Context, caller: String, target: String, detailed: Boolean) {
+        val count = filterCount.incrementAndGet()
+        if (count % 100 == 0) {
+            runCatching {
+                val extras = android.os.Bundle().apply { putInt("count", count) }
+                context.contentResolver.call(ConfigStore.CONFIG_URI, "setFilterCount", null, extras)
+            }
+        }
+        val previous = lastLoggedCaller.getAndSet(caller)
+        if (detailed || previous != caller) {
+            val level = if (detailed) "DEBUG" else "INFO"
+            val line = "${System.currentTimeMillis()} [$level] caller=$caller target=$target\n"
+            runCatching {
+                val extras = android.os.Bundle().apply { putString("line", line) }
+                context.contentResolver.call(ConfigStore.CONFIG_URI, "appendLog", null, extras)
+            }
+        }
+    }
+
+    private fun loadSystemApps(context: Context): Set<String> =
+        runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getInstalledApplications(0)
+                .filter { it.flags and ApplicationInfo.FLAG_SYSTEM != 0 }
+                .mapTo(hashSetOf()) { it.packageName }
+        }.getOrDefault(emptySet())
+
+    private fun readSystemProperty(key: String, fallback: Boolean): Boolean = runCatching {
+        val properties = Class.forName("android.os.SystemProperties")
+        val method = properties.getDeclaredMethod(
+            "getBoolean", String::class.java, Boolean::class.javaPrimitiveType
+        ).apply { isAccessible = true }
+        method.invoke(null, key, fallback) as Boolean
+    }.getOrDefault(fallback)
+
+    private fun log(priority: Int, message: String) {
+        module.log(priority, VisibilityModule.TAG, message)
+    }
+
+    companion object {
+        private const val SYSTEM_UID = 1000
+        private const val APP_DATA_ISOLATION_CHANGE_ID = 143937733L
+        private const val APP_DATA_ISOLATION_PROPERTY = "persist.zygote.app_data_isolation"
+    }
+}
