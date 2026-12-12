@@ -9,6 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.shellsin.applistvisibility.ConfigStore
+import com.shellsin.applistvisibility.FeaturePolicyEngine
+import com.shellsin.applistvisibility.PackageUser
+import com.shellsin.applistvisibility.ThanoxFeatureConfig
+import com.shellsin.applistvisibility.ThanoxFeatureConfigCodec
 import com.shellsin.applistvisibility.VisibilityConfig
 import com.shellsin.applistvisibility.VisibilityConfigCodec
 import io.github.libxposed.api.XposedInterface
@@ -21,10 +25,12 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal class SystemServerHook(private val module: XposedModule) {
     private val config = AtomicReference(VisibilityConfig())
+    private val featureConfig = AtomicReference(ThanoxFeatureConfig())
     private val filterCount = AtomicInteger(0)
     private val lastLoggedCaller = AtomicReference<String?>(null)
     @Volatile private var installed = false
     @Volatile private var configLoaded = false
+    @Volatile private var featureConfigLoaded = false
     private var systemApps: Set<String> = emptySet()
 
     fun start(loader: ClassLoader) {
@@ -41,9 +47,11 @@ internal class SystemServerHook(private val module: XposedModule) {
         val context = getSystemContext() ?: error("system context is not ready")
         systemApps = loadSystemApps(context)
         installPackageVisibilityHook(loader, context)
+        installBackgroundStartHooks(loader, context)
         installArchivedPackageHook(loader, context)
         installPlatformCompatHook(loader, context)
         registerConfigObserver(context)
+        registerFeatureConfigObserver(context)
         installed = true
         reportHookStatus(context, true)
         log(Log.INFO, "System-server hooks installed")
@@ -272,6 +280,109 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.onFailure {
             log(Log.WARN, "PlatformCompat hook unavailable: $it")
         }
+    }
+
+
+    private fun installBackgroundStartHooks(loader: ClassLoader, context: Context) {
+        val firewall = runCatching { loader.loadClass("com.android.server.firewall.IntentFirewall") }
+            .getOrNull() ?: run {
+            log(Log.WARN, "IntentFirewall class unavailable; background-start hooks skipped")
+            return
+        }
+        val methods = firewall.declaredMethods.filter { method ->
+            ((method.name == "checkBroadcast" && method.parameterTypes.size >= 5) ||
+                (method.name == "checkStartActivity" && method.parameterTypes.size >= 2)) &&
+                method.returnType == Boolean::class.javaPrimitiveType
+        }
+        if (methods.isEmpty()) {
+            log(Log.WARN, "IntentFirewall start-check methods unavailable")
+            return
+        }
+        methods.forEach { method ->
+            runCatching {
+                method.isAccessible = true
+                module.hook(method)
+                    .setPriority(XposedInterface.PRIORITY_HIGHEST)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        try {
+                            val args = chain.args
+                            val intent = args.firstOrNull { it is android.content.Intent } as? android.content.Intent
+                            val callerUid = args.getOrNull(1) as? Int
+                            val receiverUid = if (method.name == "checkBroadcast") args.getOrNull(4) as? Int else null
+                            val cfg = currentFeatureConfig(context)
+                            if (!cfg.backgroundStartEnabled || intent == null || callerUid == null ||
+                                callerUid < 10_000 || isHomeCaller(context, callerUid)
+                            ) {
+                                chain.proceed()
+                            } else {
+                                val targetPackages = if (receiverUid != null) {
+                                    context.packageManager.getPackagesForUid(receiverUid)?.toList().orEmpty()
+                                } else {
+                                    listOfNotNull(intent.component?.packageName ?: intent.getPackage())
+                                }
+                                val userId = receiverUid?.let { android.os.UserHandle.getUserId(it) }
+                                    ?: android.os.UserHandle.getUserId(callerUid)
+                                val blocked = targetPackages.any { target ->
+                                    FeaturePolicyEngine.shouldBlockBackgroundStart(
+                                        cfg,
+                                        FeaturePolicyEngine.StartRequest(
+                                            target = PackageUser(target, userId),
+                                            callerUid = callerUid,
+                                            callerPackage = context.packageManager.getPackagesForUid(callerUid)?.firstOrNull(),
+                                            isExplicitUserLaunch = false,
+                                            isSystemCaller = false
+                                        )
+                                    )
+                                }
+                                if (blocked) {
+                                    log(Log.INFO, "Blocked background ${method.name}: callerUid=$callerUid targets=$targetPackages")
+                                    false
+                                } else {
+                                    chain.proceed()
+                                }
+                            }
+                        } catch (error: Throwable) {
+                            log(Log.WARN, "Background-start decision failed open: $error")
+                            chain.proceed()
+                        }
+                    }
+            }.onFailure { log(Log.WARN, "Unable to hook ${method.name}: $it") }
+        }
+        log(Log.INFO, "Background-start hooks installed: ${methods.size}")
+    }
+
+    private fun isHomeCaller(context: Context, uid: Int): Boolean = runCatching {
+        val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .addCategory(android.content.Intent.CATEGORY_HOME)
+        val home = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
+            ?: return false
+        context.packageManager.getPackageUid(home, 0) == uid
+    }.getOrDefault(false)
+
+    private fun registerFeatureConfigObserver(context: Context) {
+        runCatching {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean, uri: Uri?) {
+                    reloadFeatureConfig(context)
+                }
+            }
+            context.contentResolver.registerContentObserver(ConfigStore.CONFIG_URI, false, observer)
+            reloadFeatureConfig(context)
+        }.onFailure { log(Log.WARN, "Unable to observe feature config: $it") }
+    }
+
+    private fun currentFeatureConfig(context: Context): ThanoxFeatureConfig {
+        if (!featureConfigLoaded) reloadFeatureConfig(context)
+        return featureConfig.get()
+    }
+
+    private fun reloadFeatureConfig(context: Context) {
+        runCatching {
+            val result = context.contentResolver.call(ConfigStore.CONFIG_URI, "getFeatureConfig", null, null)
+            featureConfig.set(ThanoxFeatureConfigCodec.decode(result?.getString("json")))
+            featureConfigLoaded = true
+        }.onFailure { log(Log.WARN, "Feature config read failed; will retry: $it") }
     }
 
     private fun registerConfigObserver(context: Context) {
