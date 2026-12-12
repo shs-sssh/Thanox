@@ -1041,7 +1041,48 @@ internal class SystemServerHook(private val module: XposedModule) {
             else throw IllegalStateException("Cannot resolve service for user $userId")
         }.getOrNull()
 
+    private fun findStartedSystemService(loader: ClassLoader, lifecycleClassName: String): Any? =
+        runCatching {
+            val localServices = loader.loadClass("com.android.server.LocalServices")
+            val managerClass = loader.loadClass("com.android.server.SystemServiceManager")
+            val getManager = localServices.getDeclaredMethod("getService", Class::class.java)
+                .apply { isAccessible = true }
+            val manager = getManager.invoke(null, managerClass)
+                ?: error("SystemServiceManager is not registered in LocalServices")
+            val servicesField = generateSequence(managerClass as Class<*>?) { it.superclass }
+                .mapNotNull { type -> runCatching { type.getDeclaredField("mServices") }.getOrNull() }
+                .firstOrNull() ?: error("SystemServiceManager.mServices unavailable")
+            servicesField.isAccessible = true
+            val lifecycleType = loader.loadClass(lifecycleClassName)
+            val lifecycle = (servicesField.get(manager) as? Iterable<*>)
+                ?.filterNotNull()?.firstOrNull { lifecycleType.isInstance(it) }
+                ?: return@runCatching null
+            val getter = generateSequence(lifecycle.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { it.name == "getService" && it.parameterTypes.isEmpty() }
+            val service = getter?.let { method ->
+                method.isAccessible = true
+                runCatching { method.invoke(lifecycle) }.getOrNull()
+            }
+            service ?: generateSequence(lifecycle.javaClass as Class<*>?) { it.superclass }
+                .mapNotNull { type -> runCatching { type.getDeclaredField("mService") }.getOrNull() }
+                .firstOrNull()?.apply { isAccessible = true }?.get(lifecycle)
+        }.onFailure { log(Log.WARN, "Unable to discover $lifecycleClassName from SystemServiceManager: $it") }
+            .getOrNull()
+
     private fun installActiveServicesCapture(loader: ClassLoader) {
+        val existingAms = findStartedSystemService(
+            loader, "com.android.server.am.ActivityManagerService\$Lifecycle"
+        )
+        if (existingAms != null) {
+            val servicesField = generateSequence(existingAms.javaClass as Class<*>?) { it.superclass }
+                .mapNotNull { type -> runCatching { type.getDeclaredField("mServices") }.getOrNull() }
+                .firstOrNull()
+            servicesField?.let { field ->
+                field.isAccessible = true
+                activeServicesInstance = field.get(existingAms)
+            }
+        }
         if (activeServicesCaptureHookInstalled) return
         val type = loader.loadClass("com.android.server.am.ActiveServices")
         val constructors = type.declaredConstructors
@@ -1634,6 +1675,16 @@ internal class SystemServerHook(private val module: XposedModule) {
 
     private fun installTaskRemovalHook(loader: ClassLoader, context: Context?) {
         runCatching {
+            val currentContext = context ?: getSystemContext()
+            if (!taskCallbackInstalled && currentContext != null) {
+                val existingAtm = findStartedSystemService(
+                    loader, "com.android.server.wm.ActivityTaskManagerService\$Lifecycle"
+                )
+                if (existingAtm != null) {
+                    runCatching { registerTaskCallback(existingAtm, loader, currentContext) }
+                        .onFailure { log(Log.WARN, "Recent-task callback registration from SystemServiceManager failed: $it") }
+                }
+            }
             val lifecycleClass = loader.loadClass("com.android.server.wm.ActivityTaskManagerService\$Lifecycle")
             val onStartMethods = lifecycleClass.declaredMethods.filter {
                 it.name == "onStart" && it.parameterTypes.isEmpty()
