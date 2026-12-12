@@ -43,6 +43,9 @@ final class AppListVisibilityHook {
     private static final String LOG_KEY = "thanox.app_list_visibility.logs";
     private static final int SYSTEM_UID = 1000;
     private static final int DEFAULT_MAX_LOG_KB = 512;
+    private static final long APP_DATA_ISOLATION_CHANGE_ID = 143937733L;
+    private static final String APP_DATA_ISOLATION_PROPERTY = "persist.zygote.app_data_isolation";
+    private static volatile boolean appDataIsolationEnabled = true;
 
     private static final Set<String> PROTECTED_PACKAGES = Set.of(
             "android",
@@ -156,6 +159,9 @@ final class AppListVisibilityHook {
         );
 
         installArchivedPackageHook(loader, manager.getPkgManager());
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            installPlatformCompatHook(loader, manager.getPkgManager());
+        }
         prefs.putBoolean(HOOK_STATUS_KEY, true);
         prefs.registerSettingsChangeListener(new PrefChangeListener() {
             @Override
@@ -321,6 +327,76 @@ final class AppListVisibilityHook {
             });
         } catch (Throwable error) {
             XposedRuntime.current().log(TAG + " archived package hook unavailable: " + error);
+        }
+    }
+
+    private static void installPlatformCompatHook(ClassLoader loader, PackageManager packageManager) {
+        try {
+            Class<?> platformCompat = loader.loadClass("com.android.server.compat.PlatformCompat");
+            Method target = null;
+            for (Method method : platformCompat.getDeclaredMethods()) {
+                if (!"isChangeEnabled".equals(method.getName())) continue;
+                Class<?>[] parameters = method.getParameterTypes();
+                if (parameters.length >= 2
+                        && parameters[0] == long.class
+                        && ApplicationInfo.class.isAssignableFrom(parameters[1])) {
+                    method.setAccessible(true);
+                    target = method;
+                    break;
+                }
+            }
+            if (target == null) throw new NoSuchMethodException("PlatformCompat.isChangeEnabled(long, ApplicationInfo)");
+            appDataIsolationEnabled = readSystemProperty(APP_DATA_ISOLATION_PROPERTY, true);
+
+            XposedRuntime.current().hookBefore(
+                    target,
+                    ExceptionModeCompat.PROTECTIVE,
+                    param -> {
+                        try {
+                            RuleConfig config = CONFIG.get();
+                            if (!config.forceMountData || param.args.length < 2) return;
+                            long changeId = ((Number) param.args[0]).longValue();
+                            if (changeId != APP_DATA_ISOLATION_CHANGE_ID) return;
+
+                            ApplicationInfo appInfo = (ApplicationInfo) param.args[1];
+                            if (appInfo == null) return;
+                            String[] callingApps;
+                            long identity = Binder.clearCallingIdentity();
+                            try {
+                                callingApps = packageManager.getPackagesForUid(appInfo.uid);
+                            } finally {
+                                Binder.restoreCallingIdentity(identity);
+                            }
+                            if (callingApps == null) return;
+
+                            for (String packageName : callingApps) {
+                                if (config.scope.containsKey(packageName)) {
+                                    if (appDataIsolationEnabled) param.setResult(Boolean.TRUE);
+                                    XposedRuntime.current().log(
+                                            TAG + " force mount data: " + appInfo.uid + " " + packageName
+                                    );
+                                    return;
+                                }
+                            }
+                        } catch (Throwable error) {
+                            XposedRuntime.current().log(TAG + " PlatformCompat.isChangeEnabled error: " + error);
+                        }
+                    }
+            );
+        } catch (Throwable error) {
+            XposedRuntime.current().log(TAG + " PlatformCompat hook unavailable: " + error);
+        }
+    }
+
+    private static boolean readSystemProperty(String key, boolean defaultValue) {
+        try {
+            Class<?> properties = Class.forName("android.os.SystemProperties");
+            Method getBoolean = properties.getDeclaredMethod("getBoolean", String.class, boolean.class);
+            getBoolean.setAccessible(true);
+            return (Boolean) getBoolean.invoke(null, key, defaultValue);
+        } catch (Throwable error) {
+            XposedRuntime.current().log(TAG + " unable to read system property " + key + ": " + error);
+            return defaultValue;
         }
     }
 
