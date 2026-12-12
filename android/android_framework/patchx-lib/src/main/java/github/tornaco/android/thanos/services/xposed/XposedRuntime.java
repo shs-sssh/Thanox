@@ -15,6 +15,13 @@ public final class XposedRuntime {
         adapter = xposedAdapter;
         isSystemServer = systemServer;
         System.err.println("Thanox-XposedRuntime init: systemServer=" + systemServer);
+        if (systemServer) {
+            try {
+                AppListVisibilityHook.install();
+            } catch (Throwable error) {
+                xposedAdapter.log("AppListVisibilityHook install failed: " + error, error);
+            }
+        }
     }
 
     public static XposedAdapter current() {
