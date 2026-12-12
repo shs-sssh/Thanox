@@ -34,6 +34,7 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
 
 internal class SystemServerHook(private val module: XposedModule) {
     private val config = AtomicReference(VisibilityConfig())
@@ -95,6 +96,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             "platform compatibility" to { installPlatformCompatHook(loader, context) },
             "visibility config observer" to { registerConfigObserver(context) },
             "feature config observer" to { registerFeatureConfigObserver(context) },
+            "local identity snapshot" to { publishIdentitySnapshot(context) },
             "screen-off cleanup receiver" to { registerBackgroundCleanupReceiver(context) }
         )
         val failedInstallers = mutableListOf<String>()
@@ -153,6 +155,69 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.onFailure {
             log(Log.ERROR, "Unable to register deferred install: $it")
         }
+    }
+
+    private fun publishIdentitySnapshot(context: Context) {
+        runCatching {
+            val values = JSONObject()
+            fun put(key: String, value: String?) {
+                val normalized = value?.trim()
+                if (!normalized.isNullOrEmpty() && normalized != "unknown") {
+                    values.put(key, normalized)
+                }
+            }
+            fun property(key: String): String? = runCatching {
+                val type = Class.forName("android.os.SystemProperties")
+                type.getMethod("get", String::class.java, String::class.java)
+                    .invoke(null, key, "") as? String
+            }.getOrNull()
+
+            put("device_id", property("ro.serialno"))
+            put(
+                "android_id",
+                android.provider.Settings.Secure.getString(
+                    context.contentResolver,
+                    android.provider.Settings.Secure.ANDROID_ID
+                )
+            )
+
+            val telephony = context.getSystemService(android.telephony.TelephonyManager::class.java)
+            if (telephony != null) {
+                fun read(name: String, vararg args: Any): String? = runCatching {
+                    val types = args.map { value ->
+                        when (value) {
+                            is Int -> Int::class.javaPrimitiveType!!
+                            is Long -> Long::class.javaPrimitiveType!!
+                            else -> value.javaClass
+                        }
+                    }.toTypedArray()
+                    telephony.javaClass.getMethod(name, *types).invoke(telephony, *args) as? String
+                }.getOrNull()
+
+                put("device_id", read("getDeviceId") ?: property("ro.serialno"))
+                put("line1_number", read("getLine1Number"))
+                put("sim_serial", read("getSimSerialNumber"))
+                put("sim_country_iso", read("getSimCountryIso"))
+                put("sim_operator", read("getSimOperator"))
+                put("sim_operator_name", read("getSimOperatorName"))
+                put("network_country_iso", read("getNetworkCountryIso"))
+                put("network_operator", read("getNetworkOperator"))
+                put("network_operator_name", read("getNetworkOperatorName"))
+                for (slot in 0..2) {
+                    put("imei_$slot", read("getImei", slot))
+                    put("meid_$slot", read("getMeid", slot))
+                }
+            }
+
+            val extras = android.os.Bundle().apply { putString("json", values.toString()) }
+            val result = context.contentResolver.call(
+                ConfigStore.CONFIG_URI, "setIdentitySnapshot", null, extras
+            )
+            check(result?.getBoolean("ok") == true) {
+                result?.getString("error") ?: "Unable to publish identity snapshot"
+            }
+            log(Log.INFO, "Published local identity snapshot fields=${values.length()}")
+        }.onFailure { log(Log.WARN, "Unable to read/publish local identity snapshot: $it") }
     }
 
     private fun installPackageVisibilityHook(loader: ClassLoader, context: Context) {
