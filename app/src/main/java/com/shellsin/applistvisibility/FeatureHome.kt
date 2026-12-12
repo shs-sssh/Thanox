@@ -302,22 +302,25 @@ private fun HomeFeatureGroupView(
     group: HomeFeatureGroup,
     onSelect: (FeatureEntry) -> Unit
 ) {
-    Column(
-        Modifier.fillMaxWidth().padding(top = 18.dp).padding(horizontal = 8.dp)
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        Text(
-            group.title,
-            modifier = Modifier.padding(start = 8.dp),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-            horizontalArrangement = Arrangement.Start,
-            verticalArrangement = Arrangement.spacedBy(0.dp)
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp)
         ) {
-            group.entries.forEach { entry ->
-                HomeFeatureTile(entry = entry, onClick = { onSelect(entry) })
+            Text(
+                group.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                group.entries.forEach { entry ->
+                    HomeFeatureTile(entry = entry, onClick = { onSelect(entry) })
+                }
             }
         }
     }
@@ -327,30 +330,36 @@ private fun HomeFeatureGroupView(
 private fun HomeFeatureTile(entry: FeatureEntry, onClick: () -> Unit) {
     var menuExpanded by remember { mutableStateOf(false) }
     val tint = featureTint(entry)
-    androidx.compose.foundation.layout.Box {
-        Row(
-            modifier = Modifier
-                .padding(7.dp)
-                .width(158.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(tint.copy(alpha = 0.10f))
+    androidx.compose.foundation.layout.Box(modifier = Modifier.width(72.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = { menuExpanded = true }
                 )
-                .padding(horizontal = 11.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Image(
-                painter = painterResource(entry.iconRes),
-                contentDescription = entry.title,
-                modifier = Modifier.size(38.dp)
-            )
-            Spacer(Modifier.width(9.dp))
+            Surface(
+                modifier = Modifier.size(58.dp),
+                shape = CircleShape,
+                color = tint.copy(alpha = 0.20f)
+            ) {
+                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                    Image(
+                        painter = painterResource(entry.iconRes),
+                        contentDescription = entry.title,
+                        modifier = Modifier.size(29.dp),
+                        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint)
+                    )
+                }
+            }
             Text(
                 entry.title,
-                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -358,13 +367,6 @@ private fun HomeFeatureTile(entry: FeatureEntry, onClick: () -> Unit) {
         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
             DropdownMenuItem(
                 text = { Text("打开功能") },
-                onClick = {
-                    menuExpanded = false
-                    onClick()
-                }
-            )
-            DropdownMenuItem(
-                text = { Text("功能设置") },
                 onClick = {
                     menuExpanded = false
                     onClick()
