@@ -67,11 +67,11 @@ internal object ThanoxFrameworkCompat {
             ?: localService(loader, lifecycleType)
             ?: return@runCatching null
         val resolved = when {
-            lifecycleClassName.contains("ActivityManagerService\\$Lifecycle") ->
+            lifecycleClassName.contains("ActivityManagerService\$Lifecycle") ->
                 runCatching { AMSLifeCycleHelper.getService(lifecycle) }.getOrNull()
-            lifecycleClassName.contains("ActivityTaskManagerService\\$Lifecycle") ->
+            lifecycleClassName.contains("ActivityTaskManagerService\$Lifecycle") ->
                 runCatching { ATMLifeCycleHelper.getService(lifecycle) }.getOrNull()
-            lifecycleClassName.contains("ContentService\\$Lifecycle") ->
+            lifecycleClassName.contains("ContentService\$Lifecycle") ->
                 runCatching { ContentServiceLifeCycleHelper.getService(lifecycle) }.getOrNull()
             else -> null
         }
