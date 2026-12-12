@@ -991,6 +991,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                         if (record != null && state == "RESUMED") {
                             val packageName = activityPackageName(record)
                             val userId = readIntField(record, "mUserId")
+                                ?: readIntField(record, "mUid")?.let(::userIdFromUid)
+                                ?: readIntField(record, "uid")?.let(::userIdFromUid)
                             if (!packageName.isNullOrBlank() && userId != null) standbyBlockedPackages.remove("$userId:$packageName")
                         } else if (record != null && (state == "STOPPED" || state == "STOPPING")) {
                             val packageName = activityPackageName(record)
