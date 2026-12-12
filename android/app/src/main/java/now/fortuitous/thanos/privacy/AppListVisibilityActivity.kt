@@ -120,7 +120,9 @@ class AppListVisibilityActivity : ComponentActivity() {
 private data class VisibilityApp(
     val packageName: String,
     val label: String,
-    val isSystem: Boolean
+    val isSystem: Boolean,
+    val firstInstallTime: Long,
+    val lastUpdateTime: Long
 )
 
 private enum class VisibilityPage(val title: String) {
@@ -150,7 +152,7 @@ private fun AppListVisibilityScreen(
     var serviceAvailable by remember { mutableStateOf(AppListVisibilityStore.isServiceAvailable(context)) }
     var statusMessage by remember { mutableStateOf("") }
     var showSystemApps by remember { mutableStateOf(false) }
-    var sortByPackageName by remember { mutableStateOf(false) }
+    var sortMode by remember { mutableStateOf(0) }
     var reverseAppOrder by remember { mutableStateOf(false) }
     var logLevel by remember { mutableStateOf(0) }
     var reverseLogs by remember { mutableStateOf(true) }
@@ -171,10 +173,16 @@ private fun AppListVisibilityScreen(
             val installed = context.packageManager.getInstalledApplications(0)
             apps.clear()
             apps.addAll(installed.map {
+                val packageInfo = runCatching {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getPackageInfo(it.packageName, 0)
+                }.getOrNull()
                 VisibilityApp(
                     packageName = it.packageName,
                     label = runCatching { it.loadLabel(context.packageManager).toString() }.getOrDefault(it.packageName),
-                    isSystem = it.flags and ApplicationInfo.FLAG_SYSTEM != 0
+                    isSystem = it.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+                    firstInstallTime = packageInfo?.firstInstallTime ?: 0L,
+                    lastUpdateTime = packageInfo?.lastUpdateTime ?: 0L
                 )
             }.distinctBy { it.packageName }.sortedWith(compareBy<VisibilityApp>({ it.label.lowercase() }, { it.packageName })))
         }.onFailure {
@@ -253,21 +261,34 @@ private fun AppListVisibilityScreen(
                     }
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        TextButton(onClick = {
-                            sortByPackageName = !sortByPackageName
-                        }) { Text(if (sortByPackageName) "按包名排序" else "按名称排序") }
-                        TextButton(onClick = { reverseAppOrder = !reverseAppOrder }) {
-                            Text(if (reverseAppOrder) "升序" else "降序")
-                        }
+                        FilterChip(selected = sortMode == 0, onClick = { sortMode = 0 }, label = { Text("名称") })
+                        FilterChip(selected = sortMode == 1, onClick = { sortMode = 1 }, label = { Text("包名") })
+                        FilterChip(selected = sortMode == 2, onClick = { sortMode = 2 }, label = { Text("安装时间") })
+                        FilterChip(selected = sortMode == 3, onClick = { sortMode = 3 }, label = { Text("更新时间") })
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        FilterChip(
+                            selected = reverseAppOrder,
+                            onClick = { reverseAppOrder = !reverseAppOrder },
+                            label = { Text("反向顺序") }
+                        )
                     }
                     LazyColumn {
                         val filtered = apps.filter {
                             (showSystemApps || !it.isSystem) &&
                                 (search.isBlank() || it.label.contains(search, true) || it.packageName.contains(search, true))
                         }.let { list ->
-                            val sorted = if (sortByPackageName) list.sortedBy { it.packageName } else list.sortedBy { it.label.lowercase() }
+                            val sorted = when (sortMode) {
+                                1 -> list.sortedBy { it.packageName }
+                                2 -> list.sortedBy { it.firstInstallTime }
+                                3 -> list.sortedBy { it.lastUpdateTime }
+                                else -> list.sortedBy { it.label.lowercase() }
+                            }
                             if (reverseAppOrder) sorted.reversed() else sorted
                         }.sortedByDescending { config.scope.containsKey(it.packageName) }
                         items(filtered, key = { it.packageName }) { app ->
