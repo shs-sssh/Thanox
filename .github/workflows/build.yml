@@ -38,21 +38,78 @@ jobs:
       - name: Inspect Android 17 SDK packages
         run: |
           android sdk list --all --canary | tee /tmp/android-sdk-packages.txt
-          grep -Ei 'platforms/android-37.2|build-tools/37|cinnamon'  /tmp/android-sdk-packages.txt || true
+          grep -Ei 'platforms/android-37.2|build-tools/37|cinnamon' /tmp/android-sdk-packages.txt || true
       - name: Install Android 17 SDK packages
         run: |
           yes | sdkmanager --licenses
           sdkmanager --install "platforms;android-37.2" "build-tools;37.0.0"
-      - name: Build debug APK
+
+      - name: Check stable release signing secrets
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Stable release signing is not configured"
+              echo "The debug APK is for testing only and uses an ephemeral CI certificate. Add all four Android signing repository secrets to produce the installable, fixed-signature release APK."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Run unit tests and build debug APK
         run: |
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace --max-workers=2
-      - name: Verify APK output
+
+      - name: Verify debug APK output
         run: test -s app/build/outputs/apk/debug/app-debug.apk
-      - name: Upload APK
+
+      - name: Upload debug APK (testing only)
         uses: actions/upload-artifact@v4
         with:
-          name: thanox-11-functions-debug-${{ github.sha }}
+          name: thanox-11-functions-debug-testing-only-${{ github.sha }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Decode stable signing keystore
+        if: steps.signing.outputs.configured == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/thanox-upload-key.jks"
+          chmod 600 "$RUNNER_TEMP/thanox-upload-key.jks"
+          keytool -list -keystore "$RUNNER_TEMP/thanox-upload-key.jks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/thanox-upload-key.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        if: steps.signing.outputs.configured == 'true'
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace --max-workers=2
+
+      - name: Verify signed release APK
+        if: steps.signing.outputs.configured == 'true'
+        run: |
+          test -s app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload stable signed release APK
+        if: steps.signing.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: thanox-11-functions-release-signed-${{ github.sha }}
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
