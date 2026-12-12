@@ -111,6 +111,7 @@ object ThanoxFeatureConfigCodec {
                 backgroundRunningEnabled = o.optBoolean("backgroundRunningEnabled", defaults.backgroundRunningEnabled),
                 backgroundRunningKeep = o.optJSONArray("backgroundRunningKeep").strings(),
                 backgroundRunningDelayMs = o.optLong("backgroundRunningDelayMs", defaults.backgroundRunningDelayMs).coerceIn(0, 3_600_000),
+                manualCleanupRequestId = o.optLong("manualCleanupRequestId", defaults.manualCleanupRequestId),
                 skipForeground = o.optBoolean("skipForeground", defaults.skipForeground),
                 skipAudioFocus = o.optBoolean("skipAudioFocus", defaults.skipAudioFocus),
                 skipNotifications = o.optBoolean("skipNotifications", defaults.skipNotifications),
