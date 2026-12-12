@@ -31,6 +31,7 @@ internal class AppProcessHooks(
 ) {
     private val processStart = SystemClock.elapsedRealtime()
     private val recordedIdentityValues = ConcurrentHashMap<String, String>()
+    private val privacyRecordTimes = ConcurrentHashMap<String, Long>()
     private val activeActivities = AtomicInteger(0)
     private val serviceBindings = Collections.synchronizedMap(IdentityHashMap<ServiceConnection, Context>())
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -248,9 +249,29 @@ internal class AppProcessHooks(
 
     private fun identity(field: String, original: String?): String? {
         if (!original.isNullOrBlank()) recordIdentityOriginal(field, original)
-        return FeaturePolicyEngine.identityValue(
+        val value = FeaturePolicyEngine.identityValue(
             config, packageName, Process.myUid() / 100_000, field, original
         )
+        if (value != original && value != null) recordPrivacyUse(field)
+        return value
+    }
+
+    private fun recordPrivacyUse(field: String) {
+        val now = SystemClock.elapsedRealtime()
+        val previous = privacyRecordTimes[field]
+        if (previous != null && now - previous < 5_000L) return
+        privacyRecordTimes[field] = now
+        runCatching {
+            val activityThread = Class.forName("android.app.ActivityThread")
+            val context = activityThread.getMethod("currentApplication").invoke(null) as? Context
+                ?: return
+            val extras = Bundle().apply {
+                putString("packageName", packageName)
+                putString("field", field)
+            }
+            val uri = Uri.parse("content://com.shellsin.applistvisibility.provider/config")
+            context.contentResolver.call(uri, "recordPrivacyUse", null, extras)
+        }.onFailure { log(Log.WARN, "Unable to record privacy access for $packageName/$field: $it") }
     }
 
     private fun recordIdentityOriginal(field: String, value: String) {
