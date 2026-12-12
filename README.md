@@ -1,19 +1,27 @@
-# App List Visibility
+# Thanox Lite
 
-Standalone LSPosed module for per-caller package visibility rules.
+Independent LibXposed module for a selected set of Thanox system-management features.
 
-This branch is an independent Android project. It contains no Thanox source modules, no Thanox Gradle settings, and no private Thanox-Internal submodule.
+## Feature scope
 
-## Included in this first port
+1. Background startup blocking
+2. Screen-off background cleanup with per-app keep-alive rules
+3. Cleanup after removing an app from Recents
+4. Per-app AppOps permission control
+5. Smart standby for apps moved to the background
+6. Wake-lock interception
+7. Dynamic shortcut cleanup
+8. Per-app sensor blocking (default, first six seconds, or always)
+9. Identity masking (Android ID, device identifiers, SIM and network identity)
 
-- LibXposed API 101 module entry, scoped to the special `system` process.
-- Android 11–12 `AppsFilter.shouldFilterApplication` hook.
-- Android 13+ `AppsFilterBase/AppsFilterImpl.shouldFilterApplication` hook.
-- Rule order retained from the current implementation: protected packages, module self-visibility, caller rule lookup, whitelist system-app exception, extra list, templates, final whitelist result.
-- Compose manager: installed-app list, caller blacklist/whitelist rules, extra package list, templates, diagnostics, and settings.
-- Device-protected configuration store and UID-checked ContentProvider bridge between the manager app and `system_server`.
-- Optional archived-package filtering and App Data Isolation compatibility hook.
-- GitHub Actions build without private tokens or submodules.
+## Architecture
+
+- Manager APK with per-app rules, global controls, identity profiles and logs.
+- LibXposed module entry for system_server and selected app processes.
+- Device-protected configuration store and restricted provider bridge.
+- No Thanox private submodule, original Thanox backend service, or app-list-hiding feature is required.
+
+The project is a porting baseline. System hooks must be validated against each Android release and on-device before the corresponding feature is treated as production-ready.
 
 ## Build
 
@@ -24,13 +32,3 @@ Requires JDK 21 and Android SDK 36.
 ```
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`.
-
-## Activate
-
-1. Install the APK.
-2. Enable it in a LibXposed-compatible LSPosed framework.
-3. Apply the module to the special `system` scope.
-4. Reboot and open the manager app.
-5. Add rules under **应用规则**.
-
-This is the first independent port. Build validation and device tests are still required before relying on the filtering behavior.
