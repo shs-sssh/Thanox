@@ -11,6 +11,7 @@ import android.util.Log
 import com.shellsin.applistvisibility.ConfigStore
 import com.shellsin.applistvisibility.VisibilityConfig
 import com.shellsin.applistvisibility.VisibilityConfigCodec
+import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
@@ -90,7 +91,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         method.isAccessible = true
 
         module.hook(method)
-            .setPriority(module.PRIORITY_HIGHEST)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
                 try {
