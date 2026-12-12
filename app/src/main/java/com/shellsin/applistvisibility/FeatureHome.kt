@@ -205,7 +205,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
             )
             else -> config
         })
-        if (!has && (entry == FeatureEntry.SENSORS || entry == FeatureEntry.PRIVACY)) {
+        if (!has && (entry == FeatureEntry.SENSORS || entry == FeatureEntry.PRIVACY || entry == FeatureEntry.SMART_STANDBY)) {
             ThanoxRemoteConfig.requestScope(pkg) { _, result -> message = result }
         }
     }
