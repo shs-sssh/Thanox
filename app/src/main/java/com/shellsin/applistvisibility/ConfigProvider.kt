@@ -61,6 +61,22 @@ class ConfigProvider : ContentProvider() {
                     putBoolean("ok", true)
                 }
             }
+            "getInstalledAppsSnapshot" -> Bundle().apply {
+                putString("json", prefs.getString("installed_apps_snapshot", "[]"))
+            }
+            "setInstalledAppsSnapshot" -> Bundle().apply {
+                if (Binder.getCallingUid() != 1000) {
+                    putString("error", "system_server_only")
+                } else {
+                    val json = extras?.getString("json")
+                    if (json.isNullOrBlank()) {
+                        putString("error", "empty_snapshot")
+                    } else {
+                        check(prefs.edit().putString("installed_apps_snapshot", json).commit())
+                        putBoolean("ok", true)
+                    }
+                }
+            }
             "getIdentitySnapshot" -> Bundle().apply {
                 putString("json", prefs.getString("identity_snapshot", "{}"))
             }
