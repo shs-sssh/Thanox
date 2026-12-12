@@ -800,7 +800,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                             )
                         ) {
                             recordWakeLockObservation(
-                                context, tag, flags, pkg, userIdFromUid(uid), token,
+                                context, tag!!, flags!!, pkg!!, userIdFromUid(uid!!), token,
                                 blocked = true, acquired = false
                             )
                             log(Log.INFO, "Blocked wake lock request: package=$pkg tag=$tag flags=0x${flags.toString(16)}")
