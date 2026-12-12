@@ -453,7 +453,60 @@ internal class SystemServerHook(private val module: XposedModule) {
                     }
             }.onFailure { log(Log.WARN, "Unable to hook ${method.name}: $it"); throw it }
         }
-        log(Log.INFO, "Background-start hooks installed: ${methods.size}")
+        installBackgroundProcessStartHook(loader, context)
+        log(Log.INFO, "Background-start IntentFirewall hooks installed: ${methods.size}")
+    }
+
+    private fun installBackgroundProcessStartHook(loader: ClassLoader, context: Context) {
+        runCatching {
+            val processList = loader.loadClass("com.android.server.am.ProcessList")
+            val methods = processList.declaredMethods.filter { method ->
+                val p = method.parameterTypes
+                method.name == "startProcessLocked" &&
+                    method.returnType.name == "com.android.server.am.ProcessRecord" &&
+                    p.size >= 5 && p[0] == String::class.java &&
+                    ApplicationInfo::class.java.isAssignableFrom(p[1]) &&
+                    p[2] == Boolean::class.javaPrimitiveType &&
+                    p[3] == Int::class.javaPrimitiveType &&
+                    p[4].name == "com.android.server.am.HostingRecord"
+            }
+            if (methods.isEmpty()) error("ProcessList.startProcessLocked(ApplicationInfo, HostingRecord) overload not found")
+            methods.forEach { method ->
+                method.isAccessible = true
+                module.hook(method)
+                    .setPriority(XposedInterface.PRIORITY_HIGHEST)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val info = chain.args.getOrNull(1) as? ApplicationInfo
+                        val intentFlags = chain.args.getOrNull(3) as? Int
+                        if (info == null || intentFlags == null ||
+                            intentFlags and 0x00000004 == 0 || info.uid < 10_000
+                        ) {
+                            chain.proceed()
+                        } else {
+                            val userId = userIdFromUid(info.uid)
+                            val isForeground = context.getSystemService(ActivityManager::class.java)
+                                ?.runningAppProcesses.orEmpty().any { process ->
+                                    process.uid == info.uid &&
+                                        process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+                                }
+                            val blocked = FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
+                                currentFeatureConfig(context),
+                                PackageUser(info.packageName, userId),
+                                isFromBackground = true,
+                                targetIsForeground = isForeground
+                            )
+                            if (blocked) {
+                                log(Log.INFO, "Blocked background process start: user=$userId package=${info.packageName} flags=0x${intentFlags.toString(16)}")
+                                null
+                            } else {
+                                chain.proceed()
+                            }
+                        }
+                    }
+            }
+            log(Log.INFO, "Background process-start hooks installed: ${methods.size}")
+        }.onFailure { log(Log.WARN, "Background process-start hook unavailable: $it") }
     }
 
     private fun hasEnabledAccessibilityService(context: Context, packageName: String): Boolean {
