@@ -46,12 +46,12 @@ private enum class Page(val title: String) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { VisibilityScreen() } }
+        setContent { MaterialTheme { ThanoxHome() } }
     }
 }
 
 @Composable
-private fun VisibilityScreen() {
+internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     val context = LocalContext.current
     var config by remember { mutableStateOf(ConfigStore.load(context)) }
     var page by remember { mutableStateOf(Page.APPS) }
@@ -91,7 +91,7 @@ private fun VisibilityScreen() {
             modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("应用列表隐藏", style = MaterialTheme.typography.headlineSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {\n                if (onBack != null) TextButton(onClick = onBack) { Text("返回") }\n                Text("隐藏应用列表", style = MaterialTheme.typography.headlineSmall)\n            }
             Text(if (ConfigStore.isHookActive(context)) "Hook：已加载" else "Hook：尚未报告加载状态")
             Text("累计过滤：${ConfigStore.filterCount(context)} 次", style = MaterialTheme.typography.bodySmall)
 
