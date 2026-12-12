@@ -287,6 +287,39 @@ internal class SystemServerHook(private val module: XposedModule) {
                     android.provider.Settings.Secure.ANDROID_ID
                 )
             )
+            runCatching {
+                val userManager = context.getSystemService(android.os.UserManager::class.java)
+                    ?: error("UserManager unavailable for Android ID snapshot")
+                val usersMethod = generateSequence(userManager.javaClass as Class<*>?) { it.superclass }
+                    .flatMap { it.declaredMethods.asSequence() }
+                    .firstOrNull { it.name == "getUsers" && it.parameterTypes.size <= 1 }
+                    ?.apply { isAccessible = true }
+                    ?: error("UserManager.getUsers unavailable")
+                val users = when (usersMethod.parameterTypes.size) {
+                    0 -> usersMethod.invoke(userManager)
+                    1 -> usersMethod.invoke(userManager, false)
+                    else -> null
+                } as? List<*> ?: emptyList<Any>()
+                val userIds = (users.mapNotNull { it?.let { info -> readIntField(info, "id") } } + 0).distinct()
+                val secure = Class.forName("android.provider.Settings\$Secure")
+                val getter = secure.getDeclaredMethod(
+                    "getStringForUser",
+                    android.content.ContentResolver::class.java,
+                    String::class.java,
+                    Int::class.javaPrimitiveType
+                ).apply { isAccessible = true }
+                userIds.forEach { userId ->
+                    put(
+                        "android_id_user_$userId",
+                        getter.invoke(
+                            null,
+                            context.contentResolver,
+                            android.provider.Settings.Secure.ANDROID_ID,
+                            userId
+                        ) as? String
+                    )
+                }
+            }.onFailure { log(Log.WARN, "Unable to read per-user Android IDs: $it") }
 
             val telephony = context.getSystemService(android.telephony.TelephonyManager::class.java)
             if (telephony != null) {
