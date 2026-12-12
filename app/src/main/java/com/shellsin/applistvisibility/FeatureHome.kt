@@ -1301,24 +1301,25 @@ private fun FeatureGlobalSettingsScreen(
 
 internal fun featureAppStatus(entry: FeatureEntry, app: HomeApp, config: ThanoxFeatureConfig): String {
     val pkg = app.packageName
+    val key = app.key
     return when (entry) {
         FeatureEntry.BACKGROUND_START -> when {
-            pkg in config.backgroundStartBlocked || "${app.uid / 100_000}:$pkg" in config.backgroundStartBlocked -> "已拦截"
-            pkg in config.backgroundStartAllowed || "${app.uid / 100_000}:$pkg" in config.backgroundStartAllowed -> "显式允许"
+            key in config.backgroundStartBlocked -> "已拦截"
+            key in config.backgroundStartAllowed -> "显式允许"
             else -> "默认允许"
         }
-        FeatureEntry.BACKGROUND_RUNNING -> if (pkg in config.backgroundRunningCleanup) "息屏清理" else "允许后台运行"
-        FeatureEntry.TASK_CLEANUP -> if (pkg in config.taskCleanupPackages) "移除任务后清理" else "未加入清理名单"
-        FeatureEntry.PERMISSIONS -> "${config.appOps[pkg]?.size ?: 0} 条权限策略"
-        FeatureEntry.SMART_STANDBY -> if (pkg in config.smartStandbyPackages) "已加入乖巧模式" else "未启用"
-        FeatureEntry.WAKE_LOCK -> "${config.wakeLockRules[pkg]?.size ?: 0} 条唤醒锁规则"
-        FeatureEntry.SHORTCUTS -> if (pkg in config.shortcutPackages) "已启用快捷方式净化" else "未启用"
-        FeatureEntry.SENSORS -> when (config.sensorModes[pkg]) {
+        FeatureEntry.BACKGROUND_RUNNING -> if (key in config.backgroundRunningCleanup) "息屏清理" else "允许后台运行"
+        FeatureEntry.TASK_CLEANUP -> if (key in config.taskCleanupPackages) "移除任务后清理" else "未加入清理名单"
+        FeatureEntry.PERMISSIONS -> "${config.appOps[key]?.size ?: 0} 条权限策略"
+        FeatureEntry.SMART_STANDBY -> if (key in config.smartStandbyPackages) "已加入乖巧模式" else "未启用"
+        FeatureEntry.WAKE_LOCK -> "${config.wakeLockRules[key]?.size ?: 0} 条唤醒锁规则"
+        FeatureEntry.SHORTCUTS -> if (key in config.shortcutPackages) "已启用快捷方式净化" else "未启用"
+        FeatureEntry.SENSORS -> when (config.sensorModes[key]) {
             FeaturePolicyEngine.SensorMode.ON_START.value -> "启动后六秒拦截"
             FeaturePolicyEngine.SensorMode.ALWAYS.value -> "始终拦截"
             else -> "默认模式"
         }
-        FeatureEntry.PRIVACY -> if (pkg in config.identityProfileByPackage) "已绑定隐匿配置" else "未绑定配置"
+        FeatureEntry.PRIVACY -> if (key in config.identityProfileByPackage) "已绑定隐匿配置" else "未绑定配置"
         else -> ""
     }
 }
