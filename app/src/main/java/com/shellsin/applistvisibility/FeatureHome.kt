@@ -116,10 +116,10 @@ private enum class AppSort(val title: String) {
 }
 
 internal enum class FeatureEntry(val iconRes: Int, val title: String, val summary: String) {
-    BACKGROUND_START(R.drawable.ic_feature_bg_start, "后台启动", "管理应用从后台发起活动、广播和服务启动"),
+    BACKGROUND_START(R.drawable.ic_feature_bg_start, "后台启动", "管理应用从后台发起的活动和广播"),
     BACKGROUND_RUNNING(R.drawable.ic_feature_bg_running, "后台运行", "设置息屏清理规则和后台保留名单"),
     TASK_CLEANUP(R.drawable.ic_feature_task_cleanup, "任务清理", "从最近任务移除应用后执行清理"),
-    PERMISSIONS(R.drawable.ic_feature_permissions, "权限管理", "按应用管理 AppOps 权限模式"),
+    PERMISSIONS(R.drawable.ic_feature_permissions, "权限管理", "按权限分类管理 AppOps 模式"),
     SMART_STANDBY(R.drawable.ic_feature_standby, "乖巧模式", "管理应用进入后台后的服务和待机规则"),
     WAKE_LOCK(R.drawable.ic_feature_wakelock, "唤醒拦截", "按应用、标签和标志位管理唤醒锁"),
     SHORTCUTS(R.drawable.ic_feature_shortcuts, "净化快捷方式", "按标签规则清理应用动态快捷方式"),
@@ -468,7 +468,11 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                 smartStandbyPackages = if (enabled) config.smartStandbyPackages + pkg else config.smartStandbyPackages - pkg
             )
             FeatureEntry.WAKE_LOCK -> config.copy(
-                wakeLockRules = if (enabled) config.wakeLockRules + (pkg to config.wakeLockRules[pkg].orEmpty()) else config.wakeLockRules - pkg
+                wakeLockRules = if (enabled) {
+                    val existing = config.wakeLockRules[pkg].orEmpty()
+                    val appWide = WakeLockRule("*", -1, true)
+                    config.wakeLockRules + (pkg to if (existing.any { it.tag == "*" && it.flags == -1 }) existing else existing + appWide)
+                } else config.wakeLockRules - pkg
             )
             FeatureEntry.SHORTCUTS -> config.copy(
                 shortcutPackages = if (enabled) config.shortcutPackages + pkg else config.shortcutPackages - pkg
@@ -977,13 +981,19 @@ private fun FeatureGlobalSettingsScreen(
                         }
                     }
                     SkipOption("跳过前台应用", config.skipForeground) { save(config.copy(skipForeground = it)) }
-                    SkipOption("跳过有音频焦点的应用", config.skipAudioFocus) { save(config.copy(skipAudioFocus = it)) }
+                    SkipOption("跳过活动音频播放的应用", config.skipAudioFocus) { save(config.copy(skipAudioFocus = it)) }
+                    Text("当前独立版通过活动播放会话近似判断音频保护，不等同于原版的 Audio Focus 状态。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SkipOption("跳过有通知的应用", config.skipNotifications) { save(config.copy(skipNotifications = it)) }
                     SkipOption("跳过最近任务中的应用", config.skipRecentTasks) { save(config.copy(skipRecentTasks = it)) }
                 }
                 FeatureEntry.TASK_CLEANUP -> {
                     SkipOption("跳过有通知的应用", config.taskSkipNotifications) { save(config.copy(taskSkipNotifications = it)) }
-                    SkipOption("跳过有音频焦点的应用", config.taskSkipAudioFocus) { save(config.copy(taskSkipAudioFocus = it)) }
+                    SkipOption("跳过活动音频播放的应用", config.taskSkipAudioFocus) { save(config.copy(taskSkipAudioFocus = it)) }
+                    Text("当前独立版通过活动播放会话近似判断音频保护，不等同于原版的 Audio Focus 状态。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SkipOption("跳过 VPN 应用", config.taskSkipVpn) { save(config.copy(taskSkipVpn = it)) }
                 }
                 FeatureEntry.SMART_STANDBY -> {
@@ -1225,7 +1235,21 @@ private fun AppFeatureDetailScreen(
                     Text("后台操作由全局选项控制。建议先只启用“标记为非活跃”，再逐项测试停止服务。")
                 }
                 FeatureEntry.WAKE_LOCK -> {
-                    OutlinedTextField(tag, { tag = it }, Modifier.fillMaxWidth(), label = { Text("唤醒锁标签") }, singleLine = true)
+                    val wakeRules = config.wakeLockRules[app.packageName].orEmpty()
+                    val appWideBlocked = wakeRules.any { it.tag == "*" && it.flags == -1 && it.blocked }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("拦截此应用全部唤醒锁", Modifier.weight(1f))
+                        Switch(appWideBlocked, onCheckedChange = { blocked ->
+                            val nextRules = wakeRules.filterNot { it.tag == "*" && it.flags == -1 } +
+                                if (blocked) WakeLockRule("*", -1, true) else emptyList()
+                            update(config.copy(
+                                wakeLockRules = if (nextRules.isEmpty()) config.wakeLockRules - app.packageName
+                                    else config.wakeLockRules + (app.packageName to nextRules)
+                            ))
+                        })
+                    }
+                    Text("也可以只拦截指定标签与 flags。通配规则会阻止此应用获取任何唤醒锁。")
+                    OutlinedTextField(tag, { tag = it }, Modifier.fillMaxWidth(), label = { Text("唤醒锁标签（* 表示全部）") }, singleLine = true)
                     OutlinedTextField(flagsText, { flagsText = it }, Modifier.fillMaxWidth(), label = { Text("Flags（十进制或 0x 十六进制）" ) }, singleLine = true)
                     Button(onClick = {
                         val flags = parseFlags(flagsText)
@@ -1242,8 +1266,11 @@ private fun AppFeatureDetailScreen(
                     config.wakeLockRules[app.packageName].orEmpty().forEach { rule ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text(rule.tag)
-                                Text("flags=0x${rule.flags.toString(16)}", style = MaterialTheme.typography.bodySmall)
+                                Text(if (rule.tag == "*") "全部唤醒锁" else rule.tag)
+                                Text(
+                                    if (rule.flags == -1) "全部 flags" else "flags=0x${rule.flags.toString(16)}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
                             }
                             Switch(rule.blocked, onCheckedChange = { blocked ->
                                 val rows = config.wakeLockRules[app.packageName].orEmpty().map {
