@@ -9,7 +9,7 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
         <activity
-            android:name=".MainActivity"
+            android:name="com.shellsin.thanoxlite.MainActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -17,7 +17,7 @@
             </intent-filter>
         </activity>
         <provider
-            android:name=".ConfigProvider"
+            android:name="com.shellsin.thanoxlite.ConfigProvider"
             android:authorities="${applicationId}.provider"
             android:directBootAware="true"
             android:exported="true"
