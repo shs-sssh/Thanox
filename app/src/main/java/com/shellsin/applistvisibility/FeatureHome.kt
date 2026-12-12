@@ -1459,6 +1459,7 @@ private fun AppFeatureDetailScreen(
                     Column {
                         Text(app.label)
                         Text(app.packageName, style = MaterialTheme.typography.bodySmall)
+                        Text("用户空间：${app.userId}", style = MaterialTheme.typography.labelSmall)
                     }
                 },
                 navigationIcon = {
