@@ -43,9 +43,6 @@ internal class AppProcessHooks(
         if (config.privacyEnabled &&
             (packageKey in config.identityProfileByPackage || packageName in config.identityProfileByPackage)
         ) installIdentityHooks(loader)
-        if (config.smartStandbyEnabled && config.standbyUnbindServices &&
-            (packageKey in config.smartStandbyPackages || packageName in config.smartStandbyPackages)
-        ) installSmartStandbyHooks(loader)
     }
 
 
