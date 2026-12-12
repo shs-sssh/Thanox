@@ -348,8 +348,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                                 } else {
                                     listOfNotNull(intent.component?.packageName ?: intent.getPackage() ?: context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName)
                                 }
-                                val userId = receiverUid?.let { android.os.UserHandle.getUserId(it) }
-                                    ?: android.os.UserHandle.getUserId(callerUid)
+                                val userId = receiverUid?.let(::userIdFromUid)
+                                    ?: userIdFromUid(callerUid)
                                 val callerPackages = context.packageManager.getPackagesForUid(callerUid)?.toSet().orEmpty()
                                 val blocked = targetPackages.any { target ->
                                     target !in callerPackages && FeaturePolicyEngine.shouldBlockBackgroundStart(
@@ -624,7 +624,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         val mode = if (op != null && uid != null && !pkg.isNullOrBlank()) {
                             FeaturePolicyEngine.appOpMode(
                                 currentFeatureConfig(context),
-                                PackageUser(pkg, android.os.UserHandle.getUserId(uid)),
+                                PackageUser(pkg, userIdFromUid(uid)),
                                 op
                             )
                         } else null
@@ -752,7 +752,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 (task.javaClass.methods.firstOrNull { it.name == "getUserId" && it.parameterTypes.isEmpty() }
                     ?.invoke(task) as? Int)
                     ?: (task.javaClass.getDeclaredField("mUserId").apply { isAccessible = true }.get(task) as? Int)
-            }.getOrDefault(0)
+            }.getOrNull() ?: 0
             val cfg = currentFeatureConfig(context)
             if (!cfg.taskCleanupEnabled ||
                 (pkg !in cfg.taskCleanupPackages && "$userId:$pkg" !in cfg.taskCleanupPackages)
@@ -807,6 +807,8 @@ internal class SystemServerHook(private val module: XposedModule) {
         } ?: error("IActivityManager.forceStopPackage unavailable")
         method.invoke(service, packageName, userId, "Thanox task removal")
     }
+
+    private fun userIdFromUid(uid: Int): Int = uid / 100_000
 
     private fun defaultValue(type: Class<*>): Any? = when (type) {
         java.lang.Boolean.TYPE -> false
@@ -882,7 +884,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             val processes = activityManager.runningAppProcesses ?: return@runCatching
             var cleaned = 0
             processes.filter { it.uid >= 10_000 }.forEach { process ->
-                val userId = android.os.UserHandle.getUserId(process.uid)
+                val userId = userIdFromUid(process.uid)
                 process.pkgList.orEmpty().forEach { pkg ->
                     val state = FeaturePolicyEngine.CleanupContext(
                         packageRef = PackageUser(pkg, userId),
