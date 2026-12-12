@@ -514,7 +514,7 @@ final class AppListVisibilityHook {
                     .format(new Date()) + " [" + level + "] " + message + "\n";
             String old = prefs.getString(LOG_KEY, "");
             String joined = (old == null ? "" : old) + line;
-            int maxChars = Math.max(64, Math.min(4096, config.maxLogSize)) * 1024;
+            int maxChars = normalizeMaxLogSize(config.maxLogSize) * 1024;
             if (joined.length() > maxChars) {
                 joined = joined.substring(joined.length() - maxChars);
             }
@@ -522,6 +522,12 @@ final class AppListVisibilityHook {
         } catch (Throwable ignored) {
             // Log storage is best effort and cannot change filtering behavior.
         }
+    }
+
+    private static int normalizeMaxLogSize(int value) {
+        if (value < 384) return 256;
+        if (value < 768) return 512;
+        return 1024;
     }
 
     private static final class RuleConfig {
@@ -537,7 +543,7 @@ final class AppListVisibilityHook {
             try {
                 JSONObject root = new JSONObject(raw);
                 result.detailLog = root.optBoolean("detailLog", false);
-                result.maxLogSize = Math.max(64, Math.min(4096, root.optInt("maxLogSize", DEFAULT_MAX_LOG_KB)));
+                result.maxLogSize = normalizeMaxLogSize(root.optInt("maxLogSize", DEFAULT_MAX_LOG_KB));
                 result.forceMountData = root.optBoolean("forceMountData", true);
                 JSONObject templateObject = root.optJSONObject("templates");
                 if (templateObject != null) {
