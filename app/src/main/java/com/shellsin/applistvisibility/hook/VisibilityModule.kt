@@ -4,15 +4,18 @@ import android.util.Log
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import com.shellsin.applistvisibility.ThanoxFeatureConfigCodec
+import github.tornaco.android.thanos.services.xposed.XposedRuntime
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
 
 class VisibilityModule : XposedModule() {
     override fun onModuleLoaded(param: ModuleLoadedParam) {
+        XposedRuntime.init(LibXposed102Adapter(this), param.processName == "system_server")
         log(Log.INFO, TAG, "Module loaded in ${param.processName}")
     }
 
     override fun onPackageLoaded(param: PackageLoadedParam) {
+        XposedRuntime.init(LibXposed102Adapter(this), false)
         val pkg = param.packageName
         if (pkg == "com.shellsin.applistvisibility") return
         runCatching {
