@@ -34,6 +34,22 @@ class FeaturePolicyEngineTest {
         ))
     }
 
+    @Test fun systemBootBroadcastCanBeBlockedForSelectedApps() {
+        val config = ThanoxFeatureConfig(backgroundStartEnabled = true, backgroundStartBlocked = setOf(app.key))
+        val systemBroadcast = FeaturePolicyEngine.StartRequest(
+            target = app,
+            callerUid = 1000,
+            callerPackage = "android",
+            isSystemCaller = false
+        )
+        assertTrue(FeaturePolicyEngine.shouldBlockBackgroundStart(config, systemBroadcast))
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(
+            config, systemBroadcast.copy(targetIsSystemOrCritical = true)
+        ))
+    }
+
+
+
     @Test fun backgroundProcessStartOnlyBlocksExplicitlySelectedTargets() {
         val config = ThanoxFeatureConfig(
             backgroundStartEnabled = true,
