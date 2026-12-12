@@ -572,7 +572,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
     }
 
     fun requestPackageScope(pkg: String) {
-        if (entry in listOf(FeatureEntry.SENSORS, FeatureEntry.PRIVACY, FeatureEntry.SMART_STANDBY)) {
+        if (entry == FeatureEntry.PRIVACY) {
             ThanoxRemoteConfig.requestScope(pkg) { _, result -> message = "$pkg：$result" }
         }
     }
@@ -936,6 +936,7 @@ private fun PermissionOperationsScreen(
     var appSearch by remember(selectedOperation?.code) { mutableStateOf("") }
     var selectedForPermission by remember(selectedOperation?.code) { mutableStateOf<Set<String>>(emptySet()) }
     var batchModeExpanded by remember(selectedOperation?.code) { mutableStateOf(false) }
+    var permissionAppFilter by remember { mutableStateOf(AppListFilter.THIRD_PARTY) }
 
     BackHandler(enabled = selectedOperation != null) { selectedOperation = null }
 
@@ -969,15 +970,24 @@ private fun PermissionOperationsScreen(
         groups = result.getOrDefault(emptyList())
     }
 
-    val visibleGroups = groups.filter {
-        search.isBlank() || it.operation.name.contains(search, true)
+    fun appMatchesFilter(app: HomeApp): Boolean = when (permissionAppFilter) {
+        AppListFilter.THIRD_PARTY -> !app.system
+        AppListFilter.SYSTEM -> app.system
+        AppListFilter.ALL -> true
+    }
+    val visibleGroups = groups.mapNotNull { group ->
+        val filteredApps = group.apps.filter(::appMatchesFilter)
+        if (filteredApps.isEmpty() || (search.isNotBlank() &&
+                group.operation.name.contains(search, true).not() &&
+                group.operation.permission.contains(search, true).not())) null
+        else group.copy(apps = filteredApps)
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(selectedOperation?.name ?: "权限管理")
+                    Text(selectedOperation?.let(::localizedAppOpName) ?: "权限管理")
                 },
                 navigationIcon = {
                     TextButton(onClick = {
@@ -995,6 +1005,12 @@ private fun PermissionOperationsScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
             if (selectedOperation == null) {
+                FilterDropDown(
+                    title = "应用范围：${permissionAppFilter.title}",
+                    options = AppListFilter.entries.map { it.title },
+                    onSelected = { value -> permissionAppFilter = AppListFilter.entries.first { it.title == value } },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                )
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -1012,7 +1028,7 @@ private fun PermissionOperationsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(group.operation.name, style = MaterialTheme.typography.bodyLarge)
+                                Text(localizedAppOpName(group.operation), style = MaterialTheme.typography.bodyLarge)
                                 Text(
                                     "${group.apps.size} 个应用声明此权限",
                                     style = MaterialTheme.typography.bodySmall,
@@ -1028,10 +1044,16 @@ private fun PermissionOperationsScreen(
                 val op = selectedOperation!!
                 val appOpsManager = remember { context.getSystemService(AppOpsManager::class.java) }
                 val appsForOperation = groups.firstOrNull { it.operation.code == op.code }?.apps.orEmpty()
-                val visibleAppsForOperation = appsForOperation.filter {
+                val visibleAppsForOperation = appsForOperation.filter(::appMatchesFilter).filter {
                     appSearch.isBlank() || it.label.contains(appSearch, true) ||
                         it.packageName.contains(appSearch, true)
                 }
+                FilterDropDown(
+                    title = "应用范围：${permissionAppFilter.title}",
+                    options = AppListFilter.entries.map { it.title },
+                    onSelected = { value -> permissionAppFilter = AppListFilter.entries.first { it.title == value } },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                )
                 val allVisibleSelected = visibleAppsForOperation.isNotEmpty() &&
                     visibleAppsForOperation.all { it.packageName in selectedForPermission }
 
@@ -1173,8 +1195,6 @@ private fun FeatureGlobalSettingsScreen(
     onBack: () -> Unit
 ) {
     fun save(next: ThanoxFeatureConfig) = onSave(next)
-    var startRuleInput by remember(entry) { mutableStateOf("") }
-    var startRuleError by remember(entry) { mutableStateOf("") }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -1191,43 +1211,7 @@ private fun FeatureGlobalSettingsScreen(
             Text(entry.summary, style = MaterialTheme.typography.bodySmall)
             when (entry) {
                 FeatureEntry.BACKGROUND_START -> {
-                    Text("默认策略：所有应用均允许。关闭应用列表中的开关才会拦截该应用。")
-                    Text("规则格式：ALLOW caller.package target.package 或 DENY caller.package target.package；支持 *、THIS、SHELL、ROOT。")
-                    OutlinedTextField(
-                        value = startRuleInput,
-                        onValueChange = { startRuleInput = it; startRuleError = "" },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("后台启动规则") },
-                        singleLine = true
-                    )
-                    Button(
-                        onClick = {
-                            val parts = startRuleInput.trim().split(Regex("\\s+"))
-                            if (parts.size == 3 && parts[0].uppercase() in setOf("ALLOW", "DENY")) {
-                                val normalized = "${parts[0].uppercase()} ${parts[1]} ${parts[2]}"
-                                save(config.copy(backgroundStartRules = config.backgroundStartRules + normalized))
-                                startRuleInput = ""
-                                startRuleError = ""
-                            } else {
-                                startRuleError = "规则必须由 ALLOW/DENY、调用方、目标应用三部分组成"
-                            }
-                        },
-                        enabled = startRuleInput.isNotBlank()
-                    ) { Text("添加规则") }
-                    if (startRuleError.isNotBlank()) {
-                        Text(startRuleError, color = MaterialTheme.colorScheme.error)
-                    }
-                    config.backgroundStartRules.forEachIndexed { index, rule ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(rule, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                            TextButton(onClick = {
-                                save(config.copy(backgroundStartRules = config.backgroundStartRules.filterIndexed { i, _ -> i != index }))
-                            }) { Text("删除") }
-                        }
-                    }
+                    Text("无需手动添加规则。系统已预置后台启动拦截逻辑，在应用列表中关闭对应应用的允许开关即可生效；重新打开则恢复允许。")
                 }
                 FeatureEntry.BACKGROUND_RUNNING -> {
                     Text("息屏后延迟：${config.backgroundRunningDelayMs / 1000} 秒")
@@ -1248,6 +1232,7 @@ private fun FeatureGlobalSettingsScreen(
                     SkipOption("跳过 VPN 应用", config.taskSkipVpn) { save(config.copy(taskSkipVpn = it)) }
                 }
                 FeatureEntry.SMART_STANDBY -> {
+                    Text("由 system_server 统一处理，不需要为应用单独申请作用域。")
                     SkipOption("停止后台服务", config.standbyStopServices) { save(config.copy(standbyStopServices = it)) }
                     SkipOption("标记为非活跃", config.standbyMarkInactive) { save(config.copy(standbyMarkInactive = it)) }
                     SkipOption("有通知时跳过", config.standbyBypassNotifications) { save(config.copy(standbyBypassNotifications = it)) }
@@ -1257,7 +1242,7 @@ private fun FeatureGlobalSettingsScreen(
                 FeatureEntry.PERMISSIONS -> Text("权限模式在应用详情中设置。")
                 FeatureEntry.WAKE_LOCK -> Text("唤醒锁标签规则在应用详情中设置。")
                 FeatureEntry.SHORTCUTS -> Text("快捷方式标签与正则规则在应用详情中设置。")
-                FeatureEntry.SENSORS -> Text("传感器拦截模式与 Xposed 作用域在应用详情中设置。")
+                FeatureEntry.SENSORS -> Text("传感器拦截由 system_server 统一处理，无需为每个应用申请 Xposed 作用域。")
                 FeatureEntry.PRIVACY -> Text("设备与 SIM 身份字段在应用详情中设置。")
                 else -> Unit
             }
@@ -1298,6 +1283,53 @@ internal fun SkipOption(title: String, checked: Boolean, onChecked: (Boolean) ->
 }
 
 private data class AppOpItem(val code: Int, val name: String, val permission: String)
+
+private fun localizedAppOpName(item: AppOpItem): String {
+    val permission = item.permission
+    val exact = mapOf(
+        "android.permission.CAMERA" to "相机",
+        "android.permission.RECORD_AUDIO" to "麦克风",
+        "android.permission.ACCESS_FINE_LOCATION" to "精确位置信息",
+        "android.permission.ACCESS_COARSE_LOCATION" to "大致位置信息",
+        "android.permission.ACCESS_BACKGROUND_LOCATION" to "后台位置信息",
+        "android.permission.READ_CONTACTS" to "读取联系人",
+        "android.permission.WRITE_CONTACTS" to "修改联系人",
+        "android.permission.READ_CALL_LOG" to "读取通话记录",
+        "android.permission.WRITE_CALL_LOG" to "修改通话记录",
+        "android.permission.CALL_PHONE" to "拨打电话",
+        "android.permission.READ_PHONE_STATE" to "读取电话状态",
+        "android.permission.READ_PHONE_NUMBERS" to "读取本机号码",
+        "android.permission.ANSWER_PHONE_CALLS" to "接听电话",
+        "android.permission.ADD_VOICEMAIL" to "添加语音邮件",
+        "android.permission.USE_SIP" to "使用网络电话",
+        "android.permission.SEND_SMS" to "发送短信",
+        "android.permission.RECEIVE_SMS" to "接收短信",
+        "android.permission.READ_SMS" to "读取短信",
+        "android.permission.RECEIVE_MMS" to "接收彩信",
+        "android.permission.RECEIVE_WAP_PUSH" to "接收 WAP 推送",
+        "android.permission.READ_CALENDAR" to "读取日历",
+        "android.permission.WRITE_CALENDAR" to "修改日历",
+        "android.permission.BODY_SENSORS" to "身体传感器",
+        "android.permission.ACTIVITY_RECOGNITION" to "身体活动",
+        "android.permission.READ_EXTERNAL_STORAGE" to "读取存储空间",
+        "android.permission.WRITE_EXTERNAL_STORAGE" to "写入存储空间",
+        "android.permission.READ_MEDIA_IMAGES" to "读取图片",
+        "android.permission.READ_MEDIA_VIDEO" to "读取视频",
+        "android.permission.READ_MEDIA_AUDIO" to "读取音频",
+        "android.permission.POST_NOTIFICATIONS" to "发送通知",
+        "android.permission.BLUETOOTH_SCAN" to "蓝牙扫描",
+        "android.permission.BLUETOOTH_CONNECT" to "连接蓝牙设备",
+        "android.permission.BLUETOOTH_ADVERTISE" to "蓝牙广播",
+        "android.permission.NEARBY_WIFI_DEVICES" to "附近的 Wi-Fi 设备",
+        "android.permission.SYSTEM_ALERT_WINDOW" to "显示在其他应用上层",
+        "android.permission.WRITE_SETTINGS" to "修改系统设置",
+        "android.permission.REQUEST_INSTALL_PACKAGES" to "安装未知应用",
+        "android.permission.SCHEDULE_EXACT_ALARM" to "设置精确闹钟",
+        "android.permission.USE_EXACT_ALARM" to "使用精确闹钟"
+    )
+    return exact[permission] ?: item.name.removePrefix("OPSTR_")
+        .lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
 
 private fun declaredAppOps(context: android.content.Context, packageName: String): List<AppOpItem> {
     return runCatching {
@@ -1635,12 +1667,9 @@ private fun AppFeatureDetailScreen(
                             Switch(mode == value, onCheckedChange = { checked ->
                                 val next = if (checked) config.sensorModes + (app.packageName to value) else config.sensorModes - app.packageName
                                 update(config.copy(sensorModes = next))
-                                if (checked && value != 0) requestScope()
                             })
                         }
                     }
-                    Text("作用域状态：${scopeMessage.ifBlank { "尚未检查" }}", style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = ::requestScope) { Text("请求 Xposed 作用域") }
                 }
                 FeatureEntry.PRIVACY -> {
                     val fields = listOf(
