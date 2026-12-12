@@ -856,7 +856,10 @@ internal class SystemServerHook(private val module: XposedModule) {
                     it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
                 } == true,
                 hasNotification = "$userId:$packageName" in notificationKeys,
-                isSystemOrCritical = isSystemOrCritical(context, uid, packageName)
+                isSystemOrCritical = isSystemOrCritical(context, uid, packageName),
+                hasForegroundService = process?.importance?.let {
+                    it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+                } == true
             )
             if (!FeaturePolicyEngine.shouldEnterSmartStandby(cfg, state, true)) return
 
@@ -874,17 +877,32 @@ internal class SystemServerHook(private val module: XposedModule) {
                     }
             }
             if (cfg.standbyMarkInactive) {
-                runCatching {
-                    val usage = context.getSystemService(android.app.usage.UsageStatsManager::class.java)
-                        ?: error("UsageStatsManager unavailable")
-                    if (userId != 0) error("setAppInactive API is not user-scoped; skip user=$userId")
-                    usage.javaClass.getMethod("setAppInactive", String::class.java, Boolean::class.javaPrimitiveType)
-                        .invoke(usage, packageName, true)
-                }.onFailure { log(Log.WARN, "Unable to mark $packageName inactive: $it") }
+                runCatching { setAppInactiveForUser(context, packageName, userId) }
+                    .onFailure { log(Log.WARN, "Unable to mark $packageName user=$userId inactive: $it") }
             }
 
             log(Log.INFO, "Smart standby applied to $packageName user=$userId")
         }.onFailure { log(Log.WARN, "Smart standby failed safely for $packageName: $it") }
+    }
+
+    private fun setAppInactiveForUser(context: Context, packageName: String, userId: Int) {
+        val usage = context.getSystemService(android.app.usage.UsageStatsManager::class.java)
+            ?: error("UsageStatsManager unavailable")
+        val serviceField = generateSequence(usage.javaClass as Class<*>?) { it.superclass }
+            .mapNotNull { type -> runCatching { type.getDeclaredField("mService") }.getOrNull() }
+            .firstOrNull() ?: error("UsageStatsManager.mService unavailable")
+        serviceField.isAccessible = true
+        val service = serviceField.get(usage) ?: error("UsageStats service binder unavailable")
+        val method = generateSequence(service.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull {
+                it.name == "setAppInactive" && it.parameterTypes.size == 3 &&
+                    it.parameterTypes[0] == String::class.java &&
+                    it.parameterTypes[1] == Boolean::class.javaPrimitiveType &&
+                    it.parameterTypes[2] == Int::class.javaPrimitiveType
+            } ?: error("IUsageStatsManager.setAppInactive(package, idle, userId) unavailable")
+        method.isAccessible = true
+        method.invoke(service, packageName, true, userId)
     }
 
     private fun activityPackageName(record: Any): String? = runCatching {
