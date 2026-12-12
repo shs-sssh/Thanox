@@ -61,6 +61,7 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     var selected by remember { mutableStateOf<InstalledApp?>(null) }
     var message by remember { mutableStateOf("") }
     var templateName by remember { mutableStateOf("") }
+    var selectedTemplate by remember { mutableStateOf<String?>(null) }
     var logs by remember { mutableStateOf(ConfigStore.readLogs(context)) }
 
     fun save(next: VisibilityConfig) {
@@ -143,32 +144,91 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                     }
                 }
                 Page.TEMPLATES -> {
-                    OutlinedTextField(
-                        value = templateName, onValueChange = { templateName = it },
-                        modifier = Modifier.fillMaxWidth(), label = { Text("模板名称") },
-                        singleLine = true
-                    )
-                    Button(onClick = {
-                        val name = templateName.trim()
-                        if (name.isNotEmpty() && name !in config.templates) {
-                            save(config.copy(templates = config.templates + (name to VisibilityTemplate())))
-                            templateName = ""
+                    val editingName = selectedTemplate
+                    if (editingName == null) {
+                        OutlinedTextField(
+                            value = templateName, onValueChange = { templateName = it },
+                            modifier = Modifier.fillMaxWidth(), label = { Text("模板名称") },
+                            singleLine = true
+                        )
+                        Button(onClick = {
+                            val name = templateName.trim()
+                            if (name.isNotEmpty() && name !in config.templates) {
+                                save(config.copy(templates = config.templates + (name to VisibilityTemplate())))
+                                templateName = ""
+                            }
+                        }) { Text("新建模板") }
+                        LazyColumn {
+                            items(config.templates.keys.toList()) { name ->
+                                val template = config.templates[name] ?: VisibilityTemplate()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(name)
+                                        Text("${template.appList.size} 个应用 · ${if (template.isWhitelist) "白名单" else "黑名单"}", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    TextButton(onClick = { selectedTemplate = name }) { Text("编辑") }
+                                    TextButton(onClick = {
+                                        save(config.copy(templates = config.templates - name))
+                                    }) { Text("删除") }
+                                }
+                            }
                         }
-                    }) { Text("新建空模板") }
-                    LazyColumn {
-                        items(config.templates.keys.toList()) { name ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(name, modifier = Modifier.weight(1f))
-                                TextButton(onClick = {
-                                    save(config.copy(templates = config.templates - name))
-                                }) { Text("删除") }
+                    } else {
+                        val template = config.templates[editingName]
+                        if (template == null) {
+                            selectedTemplate = null
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { selectedTemplate = null }) { Text("返回模板") }
+                                Text(editingName, style = MaterialTheme.typography.titleMedium)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("模板作为白名单", modifier = Modifier.weight(1f))
+                                Switch(
+                                    checked = template.isWhitelist,
+                                    onCheckedChange = { enabled ->
+                                        save(config.copy(templates = config.templates + (editingName to template.copy(isWhitelist = enabled))))
+                                    }
+                                )
+                            }
+                            OutlinedTextField(
+                                value = search, onValueChange = { search = it },
+                                modifier = Modifier.fillMaxWidth(), label = { Text("搜索应用名称或包名") },
+                                singleLine = true
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = showSystem, onCheckedChange = { showSystem = it })
+                                Text("显示系统应用")
+                            }
+                            Text("已选 ${template.appList.size} 个应用", style = MaterialTheme.typography.bodySmall)
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                items(apps.filter {
+                                    (showSystem || !it.isSystem) &&
+                                        (it.label.contains(search, true) || it.packageName.contains(search, true))
+                                }, key = { it.packageName }) { app ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(app.label)
+                                            Text(app.packageName, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        Checkbox(
+                                            checked = app.packageName in template.appList,
+                                            onCheckedChange = { checked ->
+                                                val packages = if (checked) template.appList + app.packageName else template.appList - app.packageName
+                                                save(config.copy(templates = config.templates + (editingName to template.copy(appList = packages))))
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                    Text("模板列表已建立；模板应用集合编辑将在下一轮补齐。")
                 }
                 Page.LOGS -> {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
