@@ -139,13 +139,25 @@ object FeaturePolicyEngine {
         config: ThanoxFeatureConfig,
         packageName: String,
         label: CharSequence?
+    ): Boolean = shouldRemoveDynamicShortcut(config, packageName, 0, label)
+
+    fun shouldRemoveDynamicShortcut(
+        config: ThanoxFeatureConfig,
+        packageName: String,
+        userId: Int,
+        label: CharSequence?
     ): Boolean {
-        if (!config.shortcutCleanerEnabled || packageName !in config.shortcutPackages) return false
+        val packageKey = "$userId:$packageName"
+        if (!config.shortcutCleanerEnabled ||
+            (packageKey !in config.shortcutPackages && packageName !in config.shortcutPackages)
+        ) return false
         val text = label?.toString()?.trim().orEmpty()
         if (text.isEmpty()) return false
         if (config.shortcutCommonLabels.any { it == text }) return true
         if (config.shortcutCommonRegexes.any { pattern -> safeRegex(pattern, text) }) return true
-        val appRule = config.shortcutRules.firstOrNull { it.packageName == packageName } ?: return false
+        val appRule = config.shortcutRules.firstOrNull {
+            it.packageName == packageKey || it.packageName == packageName
+        } ?: return false
         return appRule.exactLabels.any { it == text } ||
             appRule.labelRegexes.any { pattern -> safeRegex(pattern, text) }
     }
