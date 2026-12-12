@@ -4,10 +4,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 android {
-    namespace = "com.shellsin.thanoxlite"
+    namespace = "com.shellsin.applistvisibility"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.shellsin.thanoxlite"
+        applicationId = "com.shellsin.applistvisibility"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
