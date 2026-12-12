@@ -192,6 +192,13 @@ internal class SystemServerHook(private val module: XposedModule) {
                 IntentFilter().apply {
                     addAction("android.intent.action.USER_ADDED")
                     addAction("android.intent.action.USER_REMOVED")
+                    addAction("android.intent.action.USER_UNLOCKED")
+                    addAction("android.intent.action.MANAGED_PROFILE_ADDED")
+                    addAction("android.intent.action.MANAGED_PROFILE_REMOVED")
+                    addAction("android.intent.action.MANAGED_PROFILE_AVAILABLE")
+                    addAction("android.intent.action.MANAGED_PROFILE_UNAVAILABLE")
+                    addAction("android.intent.action.PROFILE_ADDED")
+                    addAction("android.intent.action.PROFILE_REMOVED")
                 },
                 null,
                 featureWorkerHandler,
@@ -1940,7 +1947,8 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
     }
 
-    private fun isSystemOrCritical(context: Context, uid: Int, packageName: String): Boolean {        if (uid < 0 || uid % 100_000 < 10_000 || packageName in systemApps) return true
+    private fun isSystemOrCritical(context: Context, uid: Int, packageName: String): Boolean {
+        if (uid < 0 || uid % 100_000 < 10_000 || packageName in systemApps) return true
         return runCatching {
             val pm = context.packageManager
             val appInfoMethod = pm.javaClass.methods.firstOrNull {
