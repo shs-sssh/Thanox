@@ -807,10 +807,14 @@ internal class SystemServerHook(private val module: XposedModule) {
                             null
                         } else {
                             val result = chain.proceed()
-                            if (valid && isWakeLockRegistered(chain.thisObject, token!!)) {
+                            if (valid) {
                                 recordWakeLockObservation(
                                     context, tag!!, flags!!, pkg!!, userIdFromUid(uid!!), token,
                                     blocked = false, acquired = true
+                                )
+                                log(
+                                    Log.DEBUG,
+                                    "Observed wake lock: user=${userIdFromUid(uid!!)} package=$pkg tag=$tag flags=0x${flags!!.toString(16)}"
                                 )
                             }
                             result
@@ -831,7 +835,10 @@ internal class SystemServerHook(private val module: XposedModule) {
             }
             log(
                 Log.INFO,
-                "Wake-lock tracking hooks installed: acquire=${acquireMethods.size}, release=${releaseMethods.size}"
+                "Wake-lock tracking hooks installed: acquire=${acquireMethods.size}, release=${releaseMethods.size}; " +
+                    acquireMethods.joinToString { method ->
+                        "${method.name}(${method.parameterTypes.joinToString { it.simpleName }})"
+                    }
             )
         }.onFailure { log(Log.WARN, "Wake-lock hooks unavailable: $it"); throw it }
     }
