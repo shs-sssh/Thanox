@@ -841,7 +841,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                         onDetail = { selectedApp = app },
                         status = if (entry == FeatureEntry.WAKE_LOCK) {
                             val locks = wakeLockObservations.filter {
-                                it.packageName == app.packageName && it.userId == app.uid / 100_000
+                                it.packageName == app.packageName && it.userId == app.userId
                             }
                             "${locks.size} 项锁记录 · ${locks.count { it.isHeld }} 持有中 · ${locks.count { it.blocked }} 次已拦截"
                         } else featureAppStatus(entry, app, config)
@@ -1018,7 +1018,7 @@ private fun PermissionOperationsScreen(
             runCatching {
                 val byCode = linkedMapOf<Int, Pair<AppOpItem, MutableList<HomeApp>>>()
                 val sourceApps = ConfigStore.installedApps(context).map {
-                    HomeApp(it.packageName, it.label, it.system, it.uid)
+                    HomeApp(it.packageName, it.label, it.system, it.uid, it.userId)
                 }.ifEmpty { loadHomeApps(context) }
                 sourceApps.forEach { app ->
                     declaredAppOps(context, app.packageName, app.fullUid, app.userId).forEach { operation ->
@@ -1183,7 +1183,7 @@ private fun PermissionOperationsScreen(
                         val configured = config.appOps[app.key]
                             ?.firstOrNull { it.op == op.code }?.mode
                         val currentMode = configured ?: runCatching {
-                            appOpsManager?.checkOpNoThrow(op.name, app.uid, app.packageName) ?: 3
+                            appOpsManager?.checkOpNoThrow(op.name, app.fullUid, app.packageName) ?: 3
                         }.getOrDefault(3)
                         val requestedPermissions = remember(app.key) {
                             runCatching {
@@ -1471,7 +1471,7 @@ private fun AppFeatureDetailScreen(
     var scopeMessage by remember(app.key) { mutableStateOf("") }
 
     LaunchedEffect(app.key, entry) {
-        if (entry == FeatureEntry.PERMISSIONS) appOps = declaredAppOps(context, app.packageName, app.uid)
+        if (entry == FeatureEntry.PERMISSIONS) appOps = declaredAppOps(context, app.packageName, app.fullUid, app.userId)
     }
 
     fun update(next: ThanoxFeatureConfig) {
