@@ -591,6 +591,16 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         if (enabled) packages.forEach(::requestPackageScope)
     }
 
+    if (entry == FeatureEntry.PRIVACY) {
+        PrivacySettingsScreen(
+            config = config,
+            apps = apps,
+            onSave = ::persist,
+            onBack = onBack
+        )
+        return
+    }
+
     if (selectedApp != null) {
         AppFeatureDetailScreen(
             entry = entry,
@@ -1671,53 +1681,170 @@ private fun AppFeatureDetailScreen(
                         }
                     }
                 }
-                FeatureEntry.PRIVACY -> {
-                    val fields = listOf(
-                        "device_id" to "设备序列号",
-                        "android_id" to "Android ID",
-                        "line1_number" to "本机号码",
-                        "sim_serial" to "SIM 序列号",
-                        "sim_country_iso" to "SIM 国家代码",
-                        "sim_operator" to "SIM 运营商代码",
-                        "sim_operator_name" to "SIM 运营商名称",
-                        "network_country_iso" to "网络国家代码",
-                        "network_operator" to "网络运营商代码",
-                        "network_operator_name" to "网络运营商名称",
-                        "imei_0" to "IMEI 0",
-                        "imei_1" to "IMEI 1",
-                        "imei_2" to "IMEI 2",
-                        "meid_0" to "MEID 0",
-                        "meid_1" to "MEID 1",
-                        "meid_2" to "MEID 2"
-                    )
-                    fields.forEach { (key, label) ->
-                        OutlinedTextField(
-                            value = identityValues[key].orEmpty(),
-                            onValueChange = { identityValues = identityValues.toMutableMap().apply { if (it.isBlank()) remove(key) else put(key, it) } },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text(label) },
-                            singleLine = true
-                        )
-                    }
-                    Button(onClick = {
-                        val profiles = config.identityProfiles.filterNot { it.id == "default" } +
-                            IdentityProfile("default", "默认隐匿配置", identityValues.filterValues { it.isNotBlank() })
-                        update(config.copy(
-                            privacyEnabled = config.privacyEnabled,
-                            identityProfiles = profiles,
-                            identityProfileByPackage = config.identityProfileByPackage + (app.packageName to "default")
-                        ))
-                        requestScope()
-                        message = "隐匿配置已保存"
-                    }) { Text("保存并绑定到此应用") }
-                    Text("作用域状态：${scopeMessage.ifBlank { "尚未检查" }}", style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = ::requestScope) { Text("请求 Xposed 作用域") }
-                    Text("未填写的字段保持设备原始值。不同应用当前共用“默认隐匿配置”。", style = MaterialTheme.typography.bodySmall)
-                }
+                FeatureEntry.PRIVACY -> Text("隐匿设置请从功能首页进入。")
                 else -> Unit
             }
 
             if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun PrivacySettingsScreen(
+    config: ThanoxFeatureConfig,
+    apps: List<HomeApp>,
+    onSave: (ThanoxFeatureConfig) -> Unit,
+    onBack: () -> Unit
+) {
+    var selectingApps by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    var appFilter by remember { mutableStateOf(AppListFilter.THIRD_PARTY) }
+    var selectedPackages by remember(config.identityProfileByPackage) {
+        mutableStateOf(config.identityProfileByPackage.filterValues { it == "default" }.keys)
+    }
+    var values by remember(config.identityProfiles) {
+        mutableStateOf(config.identityProfiles.firstOrNull { it.id == "default" }?.values.orEmpty())
+    }
+    val fields = listOf(
+        "device_id" to "设备序列号",
+        "android_id" to "Android ID",
+        "line1_number" to "本机号码",
+        "sim_serial" to "SIM 卡序列号",
+        "sim_country_iso" to "SIM 国家代码",
+        "sim_operator" to "SIM 运营商代码",
+        "sim_operator_name" to "SIM 运营商名称",
+        "network_country_iso" to "网络国家代码",
+        "network_operator" to "网络运营商代码",
+        "network_operator_name" to "网络运营商名称",
+        "imei_0" to "IMEI 0",
+        "imei_1" to "IMEI 1",
+        "imei_2" to "IMEI 2",
+        "meid_0" to "MEID 0",
+        "meid_1" to "MEID 1",
+        "meid_2" to "MEID 2"
+    )
+    val visibleApps = apps.filter { app ->
+        (when (appFilter) {
+            AppListFilter.THIRD_PARTY -> !app.system
+            AppListFilter.SYSTEM -> app.system
+            AppListFilter.ALL -> true
+        }) && (search.isBlank() || app.label.contains(search, true) ||
+            app.packageName.contains(search, true))
+    }
+
+    BackHandler(enabled = true) {
+        if (selectingApps) selectingApps = false else onBack()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (selectingApps) "选择隐匿应用" else "隐匿设置") },
+                navigationIcon = {
+                    TextButton(onClick = {
+                        if (selectingApps) selectingApps = false else onBack()
+                    }) { Text("‹") }
+                }
+            )
+        }
+    ) { padding ->
+        if (!selectingApps) {
+            Column(
+                Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("设备身份信息", style = MaterialTheme.typography.titleMedium)
+                fields.forEach { (key, label) ->
+                    OutlinedTextField(
+                        value = values[key].orEmpty(),
+                        onValueChange = { value ->
+                            values = values.toMutableMap().apply {
+                                if (value.isBlank()) remove(key) else put(key, value)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(label) },
+                        singleLine = true
+                    )
+                }
+                Text("未填写的字段保持设备原始值。", style = MaterialTheme.typography.bodySmall)
+                Button(
+                    onClick = {
+                        val profile = IdentityProfile(
+                            "default", "默认隐匿配置", values.filterValues { it.isNotBlank() }
+                        )
+                        onSave(config.copy(
+                            privacyEnabled = true,
+                            identityProfiles = config.identityProfiles.filterNot { it.id == "default" } + profile,
+                            identityProfileByPackage = config.identityProfileByPackage.filterValues { it != "default" } +
+                                selectedPackages.associateWith { "default" }
+                        ))
+                        selectedPackages.forEach { pkg ->
+                            ThanoxRemoteConfig.requestScope(pkg) { _, _ -> }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("保存隐匿配置") }
+                OutlinedButton(
+                    onClick = { selectingApps = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("选择应用（已选 ${selectedPackages.size} 个）") }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                FilterDropDown(
+                    title = "应用范围：${appFilter.title}",
+                    options = AppListFilter.entries.map { it.title },
+                    onSelected = { value -> appFilter = AppListFilter.entries.first { it.title == value } },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                )
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    label = { Text("搜索应用") },
+                    singleLine = true
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = visibleApps.isNotEmpty() && visibleApps.all { it.packageName in selectedPackages },
+                        onCheckedChange = { checked ->
+                            val visible = visibleApps.map { it.packageName }.toSet()
+                            selectedPackages = if (checked) selectedPackages + visible else selectedPackages - visible
+                        }
+                    )
+                    Text("全选当前列表（${visibleApps.size}）")
+                }
+                LazyColumn(Modifier.weight(1f)) {
+                    items(visibleApps, key = { it.packageName }) { app ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = app.packageName in selectedPackages,
+                                onCheckedChange = { checked ->
+                                    selectedPackages = if (checked) selectedPackages + app.packageName
+                                        else selectedPackages - app.packageName
+                                }
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(app.label)
+                                Text(app.packageName, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                Button(
+                    onClick = { selectingApps = false },
+                    modifier = Modifier.fillMaxWidth().padding(16.dp)
+                ) { Text("完成选择（${selectedPackages.size} 个）") }
+            }
         }
     }
 }
