@@ -29,7 +29,23 @@ internal object AppListVisibilityStore {
     const val CONFIG_KEY = "thanox.app_list_visibility.config"
     const val FILTER_COUNT_KEY = "thanox.app_list_visibility.filter_count"
     const val HOOK_STATUS_KEY = "thanox.app_list_visibility.hook_status"
-    const val LOG_KEY = "thanox.app_list_visibility.logs"
+    const val LOG_KEY = "thanox.app_list_visibility.logs.0"
+    private val logKeys = listOf(
+        LOG_KEY,
+        "thanox.app_list_visibility.logs.1",
+        "thanox.app_list_visibility.logs.2",
+        "thanox.app_list_visibility.logs.3"
+    )
+
+    fun readLogs(context: Context): String {
+        val prefs = ThanosManager.from(context).prefManager
+        return logKeys.joinToString(separator = "") { prefs.getString(it, "") ?: "" }
+    }
+
+    fun clearLogs(context: Context) {
+        val prefs = ThanosManager.from(context).prefManager
+        logKeys.forEach { prefs.putString(it, "") }
+    }
 
     fun isServiceAvailable(context: Context): Boolean =
         runCatching { ThanosManager.from(context).isServiceInstalled }.getOrDefault(false)
