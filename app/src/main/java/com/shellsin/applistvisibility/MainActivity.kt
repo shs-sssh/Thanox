@@ -128,6 +128,11 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                         modifier = Modifier.fillMaxWidth(), label = { Text("搜索名称或包名") },
                         singleLine = true
                     )
+                    Text(
+                        "配置顺序：先到“模板”页新建模板并设置白名单/黑名单及应用集合；再点这里的应用，选择要绑定的模板，保存后由 system_server 按调用应用和用户空间执行过滤。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     AppTypeTabs(
 
                         selected = appFilter,
@@ -376,7 +381,7 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                         Text("白名单排除系统应用", modifier = Modifier.weight(1f))
                         Switch(checked = excludeSystem, onCheckedChange = { excludeSystem = it })
                     }
-                    Text("额外应用包名，每行一个")
+                    Text("额外应用：每行一个包名；默认按当前用户空间匹配，也可写成 userId:packageName")
                     OutlinedTextField(value = extra, onValueChange = { extra = it }, minLines = 3)
                     config.templates.keys.forEach { name ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
