@@ -162,14 +162,18 @@ final class AppListVisibilityHook {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             installPlatformCompatHook(loader, manager.getPkgManager());
         }
-        prefs.putBoolean(HOOK_STATUS_KEY, true);
-        prefs.registerSettingsChangeListener(new PrefChangeListener() {
-            @Override
-            public void onPrefChanged(String key) {
-                if (CONFIG_KEY.equals(key)) reloadConfig();
-            }
-        });
         installed = true;
+        try {
+            prefs.putBoolean(HOOK_STATUS_KEY, true);
+            prefs.registerSettingsChangeListener(new PrefChangeListener() {
+                @Override
+                public void onPrefChanged(String key) {
+                    if (CONFIG_KEY.equals(key)) reloadConfig();
+                }
+            });
+        } catch (Throwable error) {
+            XposedRuntime.current().log(TAG + " configuration listener registration failed: " + error);
+        }
         XposedRuntime.current().log(TAG + " installed");
     }
 
