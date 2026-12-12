@@ -444,6 +444,22 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
     var showGlobalSettings by remember { mutableStateOf(false) }
     var selectedApp by remember { mutableStateOf<HomeApp?>(null) }
     var selectedForBatch by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var wakeLockObservations by remember { mutableStateOf<List<WakeLockObservation>>(emptyList()) }
+
+    LaunchedEffect(entry) {
+        if (entry == FeatureEntry.WAKE_LOCK) {
+            while (true) {
+                val raw = runCatching {
+                    context.contentResolver.call(ConfigStore.CONFIG_URI, "getWakeLockSnapshot", null, null)
+                        ?.getString("json")
+                }.getOrNull()
+                wakeLockObservations = WakeLockObservationCodec.decode(raw)
+                delay(1_500L)
+            }
+        } else {
+            wakeLockObservations = emptyList()
+        }
+    }
 
     BackHandler(enabled = selectedApp != null || showGlobalSettings) {
         if (selectedApp != null) selectedApp = null else showGlobalSettings = false
@@ -482,7 +498,15 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         FeatureEntry.TASK_CLEANUP -> pkg in config.taskCleanupPackages
         FeatureEntry.PERMISSIONS -> pkg in config.appOps
         FeatureEntry.SMART_STANDBY -> pkg in config.smartStandbyPackages
-        FeatureEntry.WAKE_LOCK -> pkg in config.wakeLockRules
+        FeatureEntry.WAKE_LOCK -> {
+            val observed = wakeLockObservations.filter { it.packageName == pkg }
+            observed.isNotEmpty() && observed.all { lock ->
+                config.wakeLockRules[pkg].orEmpty().any { rule ->
+                    rule.blocked && (rule.tag == "*" || rule.tag == lock.tag) &&
+                        (rule.flags == -1 || rule.flags == lock.flags)
+                }
+            }
+        }
         FeatureEntry.SHORTCUTS -> pkg in config.shortcutPackages
         FeatureEntry.SENSORS -> (config.sensorModes[pkg] ?: FeaturePolicyEngine.SensorMode.DEFAULT.value) != FeaturePolicyEngine.SensorMode.DEFAULT.value
         FeatureEntry.PRIVACY -> pkg in config.identityProfileByPackage
@@ -510,13 +534,25 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         FeatureEntry.SMART_STANDBY -> base.copy(
             smartStandbyPackages = if (enabled) base.smartStandbyPackages + pkg else base.smartStandbyPackages - pkg
         )
-        FeatureEntry.WAKE_LOCK -> base.copy(
-            wakeLockRules = if (enabled) {
-                val existing = base.wakeLockRules[pkg].orEmpty()
-                val appWide = WakeLockRule("*", -1, true)
-                base.wakeLockRules + (pkg to if (existing.any { it.tag == "*" && it.flags == -1 }) existing else existing + appWide)
-            } else base.wakeLockRules - pkg
-        )
+        FeatureEntry.WAKE_LOCK -> {
+            val observed = wakeLockObservations.filter { it.packageName == pkg }
+            if (observed.isEmpty()) base
+            else {
+                val observedKeys = observed.map { it.tag to it.flags }.toSet()
+                val preserved = base.wakeLockRules[pkg].orEmpty().filterNot { rule ->
+                    (rule.tag == "*" && rule.flags == -1) ||
+                        observedKeys.any { (tag, flags) -> rule.tag == tag && rule.flags == flags }
+                }
+                val selected = if (enabled) observed.map { lock ->
+                    WakeLockRule(lock.tag, lock.flags, true)
+                } else emptyList()
+                val nextRules = preserved + selected
+                base.copy(
+                    wakeLockRules = if (nextRules.isEmpty()) base.wakeLockRules - pkg
+                        else base.wakeLockRules + (pkg to nextRules)
+                )
+            }
+        }
         FeatureEntry.SHORTCUTS -> base.copy(
             shortcutPackages = if (enabled) base.shortcutPackages + pkg else base.shortcutPackages - pkg
         )
@@ -560,6 +596,10 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
             entry = entry,
             app = selectedApp!!,
             config = config,
+            observedWakeLocks = wakeLockObservations.filter {
+                it.packageName == selectedApp!!.packageName &&
+                    it.userId == selectedApp!!.uid / 100_000
+            },
             onSave = ::persist,
             onBack = { selectedApp = null }
         )
@@ -577,12 +617,15 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
     }
 
     val visibleApps = apps.filter { app ->
+        val hasObservedWakeLock = entry != FeatureEntry.WAKE_LOCK ||
+            wakeLockObservations.any { it.packageName == app.packageName && it.userId == app.uid / 100_000 }
         val matchesType = when (appFilter) {
             AppListFilter.THIRD_PARTY -> !app.system
             AppListFilter.SYSTEM -> app.system
             AppListFilter.ALL -> true
         }
-        matchesType && (search.isBlank() || app.label.contains(search, true) || app.packageName.contains(search, true))
+        hasObservedWakeLock && matchesType &&
+            (search.isBlank() || app.label.contains(search, true) || app.packageName.contains(search, true))
     }.let { filtered ->
         val sorted = when (sortBy) {
             AppSort.NAME -> filtered.sortedBy { it.label.lowercase() }
@@ -690,6 +733,15 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                 }
             )
 
+            if (entry == FeatureEntry.WAKE_LOCK && wakeLockObservations.isEmpty()) {
+                Text(
+                    "尚未观察到唤醒锁请求。打开应用并让它执行相关操作后，这里会自动列出实际申请过的锁。",
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Text(
                 "应用列表 · ${visibleApps.size}",
                 modifier = Modifier.padding(start = 18.dp, top = 2.dp),
@@ -716,7 +768,12 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                                 else selectedForBatch + app.packageName
                         },
                         onDetail = { selectedApp = app },
-                        status = featureAppStatus(entry, app, config)
+                        status = if (entry == FeatureEntry.WAKE_LOCK) {
+                            val locks = wakeLockObservations.filter {
+                                it.packageName == app.packageName && it.userId == app.uid / 100_000
+                            }
+                            "${locks.size} 项锁记录 · ${locks.count { it.isHeld }} 持有中 · ${locks.count { it.blocked }} 次已拦截"
+                        } else featureAppStatus(entry, app, config)
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 }
@@ -1206,6 +1263,7 @@ private fun AppFeatureDetailScreen(
     entry: FeatureEntry,
     app: HomeApp,
     config: ThanoxFeatureConfig,
+    observedWakeLocks: List<WakeLockObservation>,
     onSave: (ThanoxFeatureConfig) -> Unit,
     onBack: () -> Unit
 ) {
@@ -1357,20 +1415,61 @@ private fun AppFeatureDetailScreen(
                 }
                 FeatureEntry.WAKE_LOCK -> {
                     val wakeRules = config.wakeLockRules[app.packageName].orEmpty()
-                    val appWideBlocked = wakeRules.any { it.tag == "*" && it.flags == -1 && it.blocked }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("拦截此应用全部唤醒锁", Modifier.weight(1f))
-                        Switch(appWideBlocked, onCheckedChange = { blocked ->
-                            val remainingRules = wakeRules.filterNot { it.tag == "*" && it.flags == -1 }
-                            val nextRules = if (blocked) remainingRules + WakeLockRule("*", -1, true)
-                                else remainingRules
-                            update(config.copy(
-                                wakeLockRules = if (nextRules.isEmpty()) config.wakeLockRules - app.packageName
-                                    else config.wakeLockRules + (app.packageName to nextRules)
-                            ))
-                        })
+                    Text("自动发现的唤醒锁（按标签和 flags 分别控制）")
+                    if (observedWakeLocks.isEmpty()) {
+                        Text("该应用尚无唤醒锁观察记录。")
                     }
-                    Text("也可以只拦截指定标签与 flags。通配规则会阻止此应用获取任何唤醒锁。")
+                    observedWakeLocks.forEach { lock ->
+                        val blocked = wakeRules.any { rule ->
+                            rule.blocked && (rule.tag == "*" || rule.tag == lock.tag) &&
+                                (rule.flags == -1 || rule.flags == lock.flags)
+                        }
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(lock.tag, style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            "flags=0x${lock.flags.toString(16)} · ${if (lock.isHeld) "持有中 × ${lock.heldCount}" else "当前未持有"}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            if (lock.blocked) "最近一次申请已被拦截" else "最近一次申请已放行",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = blocked,
+                                        onCheckedChange = { shouldBlock ->
+                                            val observedKeys = observedWakeLocks.map { it.tag to it.flags }.toSet()
+                                            val preserved = wakeRules.filterNot { rule ->
+                                                (rule.tag == "*" && rule.flags == -1) ||
+                                                    observedKeys.any { (tag, flags) -> rule.tag == tag && rule.flags == flags }
+                                            }
+                                            val nextObserved = observedWakeLocks.mapNotNull { item ->
+                                                val isBlocked = if (item.tag == lock.tag && item.flags == lock.flags) {
+                                                    shouldBlock
+                                                } else {
+                                                    wakeRules.any { rule ->
+                                                        rule.blocked && (rule.tag == "*" || rule.tag == item.tag) &&
+                                                            (rule.flags == -1 || rule.flags == item.flags)
+                                                    }
+                                                }
+                                                if (isBlocked) WakeLockRule(item.tag, item.flags, true) else null
+                                            }
+                                            val nextRules = preserved + nextObserved
+                                            update(config.copy(
+                                                wakeLockRules = if (nextRules.isEmpty()) config.wakeLockRules - app.packageName
+                                                    else config.wakeLockRules + (app.packageName to nextRules)
+                                            ))
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text("应用级批量开关会处理上面已观察到的所有锁；单项开关只处理对应标签和 flags。修改后会拦截后续获取，不会强制释放已经持有的锁。")
                     OutlinedTextField(tag, { tag = it }, Modifier.fillMaxWidth(), label = { Text("唤醒锁标签（* 表示全部）") }, singleLine = true)
                     OutlinedTextField(flagsText, { flagsText = it }, Modifier.fillMaxWidth(), label = { Text("Flags（十进制或 0x 十六进制）" ) }, singleLine = true)
                     Button(onClick = {
