@@ -7,6 +7,9 @@ import android.app.Activity
 import android.app.NotificationManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.Uri
+import android.os.Bundle
+import android.os.Process
 import android.content.ServiceConnection
 import android.provider.Settings
 import android.telephony.TelephonyManager
@@ -32,9 +35,17 @@ internal class AppProcessHooks(
     @Volatile private var pendingUnbind: Runnable? = null
 
     fun install(loader: ClassLoader) {
-        if (config.sensorOffEnabled && packageName in config.sensorModes) installSensorHooks(loader)
-        if (config.privacyEnabled && packageName in config.identityProfileByPackage) installIdentityHooks(loader)
-        if (config.smartStandbyEnabled && config.standbyUnbindServices && packageName in config.smartStandbyPackages) installSmartStandbyHooks(loader)
+        val userId = Process.myUid() / 100_000
+        val packageKey = "$userId:$packageName"
+        if (config.sensorOffEnabled &&
+            (packageKey in config.sensorModes || packageName in config.sensorModes)
+        ) installSensorHooks(loader)
+        if (config.privacyEnabled &&
+            (packageKey in config.identityProfileByPackage || packageName in config.identityProfileByPackage)
+        ) installIdentityHooks(loader)
+        if (config.smartStandbyEnabled && config.standbyUnbindServices &&
+            (packageKey in config.smartStandbyPackages || packageName in config.smartStandbyPackages)
+        ) installSmartStandbyHooks(loader)
     }
 
 
@@ -210,8 +221,27 @@ internal class AppProcessHooks(
         }.onFailure { log(Log.WARN, "Build serial hook unavailable: $it") }
     }
 
-    private fun identity(field: String, original: String?): String? =
-        FeaturePolicyEngine.identityValue(config, packageName, field, original)
+    private fun identity(field: String, original: String?): String? {
+        if (!original.isNullOrBlank()) recordIdentityOriginal(field, original)
+        return FeaturePolicyEngine.identityValue(
+            config, packageName, Process.myUid() / 100_000, field, original
+        )
+    }
+
+    private fun recordIdentityOriginal(field: String, value: String) {
+        runCatching {
+            val activityThread = Class.forName("android.app.ActivityThread")
+            val context = activityThread.getMethod("currentApplication").invoke(null) as? Context
+                ?: return
+            val extras = Bundle().apply {
+                putString("packageName", packageName)
+                putString("field", field)
+                putString("value", value)
+            }
+            val uri = Uri.parse("content://com.shellsin.applistvisibility.provider/config")
+            context.contentResolver.call(uri, "recordIdentityValue", null, extras)
+        }.onFailure { log(Log.WARN, "Unable to record original $field for $packageName: $it") }
+    }
 
     private fun log(priority: Int, message: String) {
         module.log(priority, "ThanoxAppHook", message)
