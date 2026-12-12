@@ -490,8 +490,10 @@ internal class SystemServerHook(private val module: XposedModule) {
                 process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE } == true
             ) return
 
-            if (cfg.standbyStopServices) {
+            if (cfg.standbyStopServices || cfg.standbyBlockServiceRestart) {
                 standbyBlockedPackages.add("$userId:$packageName")
+            }
+            if (cfg.standbyStopServices) {
                 @Suppress("DEPRECATION")
                 activityManager.getRunningServices(1000).orEmpty()
                     .filter { it.service.packageName == packageName && !it.foreground }
