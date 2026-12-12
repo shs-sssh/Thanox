@@ -215,8 +215,7 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
         val old = config.scope[app.packageName] ?: AppRule()
         var whitelist by remember(app.packageName) { mutableStateOf(old.useWhitelist) }
         var excludeSystem by remember(app.packageName) { mutableStateOf(old.excludeSystemApps) }
-        var extra by remember(app.packageName) { mutableStateOf(old.extraAppList.joinToString("
-")) }
+        var extra by remember(app.packageName) { mutableStateOf(old.extraAppList.joinToString("\n")) }
         var templates by remember(app.packageName) { mutableStateOf(old.applyTemplates) }
 
         AlertDialog(
