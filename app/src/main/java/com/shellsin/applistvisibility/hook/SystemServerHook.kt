@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Binder
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.util.Log
 import com.shellsin.applistvisibility.ConfigStore
@@ -44,6 +45,8 @@ internal class SystemServerHook(private val module: XposedModule) {
     @Volatile private var taskLifecycleHookInstalled = false
     @Volatile private var configLoaded = false
     private val cleanupHandler = Handler(Looper.getMainLooper())
+    private val featureWorkerThread = HandlerThread("ThanoxFeatureWorker").apply { start() }
+    private val featureWorkerHandler = Handler(featureWorkerThread.looper)
     @Volatile private var cleanupRunnable: Runnable? = null
     @Volatile private var lastHookHealthy = false
     @Volatile private var lastHookStatusMessage = "等待 system_server Hook 安装检查"
@@ -566,7 +569,9 @@ internal class SystemServerHook(private val module: XposedModule) {
                             val userId = readIntField(record, "mUserId")
                             if (!packageName.isNullOrBlank() && userId != null) {
                                 cleanupHandler.postDelayed({
-                                    runSmartStandby(context, packageName, userId, record)
+                                    featureWorkerHandler.post {
+                                        runSmartStandby(context, packageName, userId, record)
+                                    }
                                 }, 1_000L)
                             }
                         }
@@ -863,7 +868,13 @@ internal class SystemServerHook(private val module: XposedModule) {
         val callbackType = loader.loadClass("com.android.server.wm.RecentTasks\$Callbacks")
         val callback = Proxy.newProxyInstance(callbackType.classLoader, arrayOf(callbackType)) { proxy, method, args ->
             when (method.name) {
-                "onRecentTaskRemoved" -> { onRecentTaskRemoved(context, args?.firstOrNull()); null }
+                "onRecentTaskRemoved" -> {
+                    val removedTask = args?.firstOrNull()
+                    if (removedTask != null) featureWorkerHandler.post {
+                        onRecentTaskRemoved(context, removedTask)
+                    }
+                    null
+                }
                 "toString" -> "ThanoxRecentTaskCallback"
                 "hashCode" -> System.identityHashCode(proxy)
                 "equals" -> proxy === args?.firstOrNull()
@@ -985,7 +996,9 @@ internal class SystemServerHook(private val module: XposedModule) {
                         cleanupRunnable?.let(cleanupHandler::removeCallbacks)
                         val cfg = currentFeatureConfig(context)
                         if (cfg.backgroundRunningEnabled) {
-                            val work = Runnable { runBackgroundCleanup(context) }
+                            val work = Runnable {
+                                featureWorkerHandler.post { runBackgroundCleanup(context) }
+                            }
                             cleanupRunnable = work
                             cleanupHandler.postDelayed(work, cfg.backgroundRunningDelayMs)
                             log(Log.INFO, "Screen-off cleanup scheduled in ${cfg.backgroundRunningDelayMs}ms")
@@ -1136,7 +1149,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             featureConfigLoaded = true
             if (wasLoaded && next.manualCleanupRequestId > previous.manualCleanupRequestId) {
                 if (next.backgroundRunningEnabled) {
-                    cleanupHandler.post { runBackgroundCleanup(context) }
+                    featureWorkerHandler.post { runBackgroundCleanup(context) }
                     log(Log.INFO, "Manual one-tap background cleanup requested")
                 } else {
                     log(Log.INFO, "Ignored one-tap cleanup: background-running feature disabled")
