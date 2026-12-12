@@ -19,7 +19,8 @@ class VisibilityModule : XposedModule() {
             val json = getRemotePreferences("thanox").getString("feature_config", null)
             val config = ThanoxFeatureConfigCodec.decode(json)
             if (config.sensorOffEnabled && pkg in config.sensorModes ||
-                config.privacyEnabled && pkg in config.identityProfileByPackage
+                config.privacyEnabled && pkg in config.identityProfileByPackage ||
+                config.smartStandbyEnabled && config.standbyUnbindServices && pkg in config.smartStandbyPackages
             ) {
                 AppProcessHooks(this, pkg, config).install(param.defaultClassLoader)
             }
