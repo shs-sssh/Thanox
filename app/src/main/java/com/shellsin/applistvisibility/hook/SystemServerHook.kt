@@ -955,7 +955,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                             }
                             val packageKey = targetPackage?.let { "$userId:$it" }
                             if (targetPackage.isNullOrBlank() ||
-                                (packageKey !in cfg.shortcutPackages && targetPackage !in cfg.shortcutPackages)
+                                (packageKey?.let { it in cfg.shortcutPackages } != true &&
+                                    targetPackage !in cfg.shortcutPackages)
                             ) {
                                 result
                             } else {
