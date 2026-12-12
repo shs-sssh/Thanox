@@ -812,7 +812,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 hasForegroundService = process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE } == true
             )
             if (FeaturePolicyEngine.shouldRunTaskRemovalCleanup(cfg, state)) {
-                forceStopPackage(pkg, userId)
+                forceStopPackage(pkg, userId, "Thanox task removal")
                 log(Log.INFO, "Task-removal cleanup requested for $pkg user=$userId")
             }
         }.onFailure { log(Log.WARN, "Task-removal cleanup failed safely: $it") }
