@@ -1,0 +1,127 @@
+package com.shellsin.applistvisibility
+
+/**
+ * Pure policy decisions used by the privileged hook layer.
+ * This class intentionally has no Android framework dependencies so rule precedence can be tested.
+ */
+object FeaturePolicyEngine {
+    data class StartRequest(
+        val target: PackageUser,
+        val callerUid: Int,
+        val callerPackage: String?,
+        val isExplicitUserLaunch: Boolean = false,
+        val isSystemCaller: Boolean = false
+    )
+
+    data class CleanupContext(
+        val packageRef: PackageUser,
+        val isForeground: Boolean = false,
+        val hasAudioFocus: Boolean = false,
+        val hasNotification: Boolean = false,
+        val hasRecentTask: Boolean = false,
+        val hasVpn: Boolean = false,
+        val isSystemOrCritical: Boolean = false,
+        val hasForegroundService: Boolean = false
+    )
+
+    enum class SensorMode(val value: Int) { DEFAULT(0), ON_START(1), ALWAYS(2) }
+
+    fun shouldBlockBackgroundStart(config: ThanoxFeatureConfig, request: StartRequest): Boolean {
+        if (!config.backgroundStartEnabled || request.isSystemCaller || request.callerUid < 10_000) return false
+        if (request.isExplicitUserLaunch) return false
+        val key = request.target.key
+        if (key in config.backgroundStartAllowed || request.target.packageName in config.backgroundStartAllowed) return false
+        return key in config.backgroundStartBlocked || request.target.packageName in config.backgroundStartBlocked
+    }
+
+    fun shouldRunScreenOffCleanup(config: ThanoxFeatureConfig, app: CleanupContext): Boolean {
+        if (!config.backgroundRunningEnabled || app.isSystemOrCritical || app.hasForegroundService) return false
+        val key = app.packageRef.key
+        if (key in config.backgroundRunningKeep || app.packageRef.packageName in config.backgroundRunningKeep) return false
+        if (config.skipForeground && app.isForeground) return false
+        if (config.skipAudioFocus && app.hasAudioFocus) return false
+        if (config.skipNotifications && app.hasNotification) return false
+        if (config.skipRecentTasks && app.hasRecentTask) return false
+        return true
+    }
+
+    fun shouldRunTaskRemovalCleanup(config: ThanoxFeatureConfig, app: CleanupContext): Boolean {
+        if (!config.taskCleanupEnabled || app.isSystemOrCritical || app.hasForegroundService) return false
+        val key = app.packageRef.key
+        if (key !in config.taskCleanupPackages && app.packageRef.packageName !in config.taskCleanupPackages) return false
+        if (config.taskSkipNotifications && app.hasNotification) return false
+        if (config.taskSkipAudioFocus && app.hasAudioFocus) return false
+        if (config.taskSkipVpn && app.hasVpn) return false
+        return true
+    }
+
+    fun shouldEnterSmartStandby(
+        config: ThanoxFeatureConfig,
+        app: CleanupContext,
+        isTransitioningToBackground: Boolean
+    ): Boolean {
+        if (!config.smartStandbyEnabled || !isTransitioningToBackground || app.isSystemOrCritical) return false
+        val key = app.packageRef.key
+        if (key !in config.smartStandbyPackages && app.packageRef.packageName !in config.smartStandbyPackages) return false
+        if (config.standbyBypassNotifications && app.hasNotification) return false
+        if (config.standbyBypassVisibleWindows && app.isForeground) return false
+        return true
+    }
+
+    fun isWakeLockBlocked(
+        config: ThanoxFeatureConfig,
+        packageRef: PackageUser,
+        tag: String,
+        flags: Int
+    ): Boolean {
+        if (!config.wakeLockEnabled || tag.isBlank()) return false
+        val keys = listOf(packageRef.key, packageRef.packageName)
+        return keys.asSequence().mapNotNull(config.wakeLockRules::get).flatten()
+            .any { it.blocked && it.tag == tag && it.flags == flags }
+    }
+
+    fun shouldRemoveDynamicShortcut(
+        config: ThanoxFeatureConfig,
+        packageName: String,
+        label: CharSequence?
+    ): Boolean {
+        if (!config.shortcutCleanerEnabled || packageName !in config.shortcutPackages) return false
+        val text = label?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return false
+        if (config.shortcutCommonLabels.any { it == text }) return true
+        if (config.shortcutCommonRegexes.any { pattern -> safeRegex(pattern, text) }) return true
+        val appRule = config.shortcutRules.firstOrNull { it.packageName == packageName } ?: return false
+        return appRule.exactLabels.any { it == text } ||
+            appRule.labelRegexes.any { pattern -> safeRegex(pattern, text) }
+    }
+
+    fun shouldBlockSensor(config: ThanoxFeatureConfig, packageName: String, elapsedSinceStartMs: Long): Boolean {
+        if (!config.sensorOffEnabled) return false
+        return when (config.sensorModes[packageName] ?: SensorMode.DEFAULT.value) {
+            SensorMode.ON_START.value -> elapsedSinceStartMs in 0 until 6_000
+            SensorMode.ALWAYS.value -> true
+            else -> false
+        }
+    }
+
+    fun identityValue(
+        config: ThanoxFeatureConfig,
+        packageName: String,
+        field: String,
+        originalValue: String?
+    ): String? {
+        if (!config.privacyEnabled) return originalValue
+        val profileId = config.identityProfileByPackage[packageName] ?: return originalValue
+        val profile = config.identityProfiles.firstOrNull { it.id == profileId } ?: return originalValue
+        return profile.values[field] ?: originalValue
+    }
+
+    fun appOpMode(config: ThanoxFeatureConfig, packageRef: PackageUser, op: Int): Int? {
+        if (!config.appOpsEnabled) return null
+        val rules = config.appOps[packageRef.key] ?: config.appOps[packageRef.packageName] ?: return null
+        return rules.firstOrNull { it.op == op }?.mode
+    }
+
+    private fun safeRegex(pattern: String, value: String): Boolean =
+        runCatching { Regex(pattern).containsMatchIn(value) }.getOrDefault(false)
+}
