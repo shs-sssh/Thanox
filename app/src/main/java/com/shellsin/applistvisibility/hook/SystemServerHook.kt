@@ -1561,7 +1561,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         val manager = context.getSystemService(NotificationManager::class.java)
             ?: error("NotificationManager unavailable")
         manager.activeNotifications.mapTo(hashSetOf()) { notification ->
-            "${notification.user.hashCode()}:${notification.packageName}"
+            "${notification.user.identifier}:${notification.packageName}"
         }
     }.getOrNull()
 
