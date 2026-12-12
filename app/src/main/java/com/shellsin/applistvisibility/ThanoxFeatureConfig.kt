@@ -106,12 +106,12 @@ object ThanoxFeatureConfigCodec {
             ThanoxFeatureConfig(
                 version = ThanoxFeatureConfig.CURRENT_VERSION,
                 backgroundStartEnabled = o.optBoolean("backgroundStartEnabled", defaults.backgroundStartEnabled),
-                backgroundStartBlocked = o.optJSONArray("backgroundStartBlocked").strings(),
-                backgroundStartAllowed = o.optJSONArray("backgroundStartAllowed").strings(),
+                backgroundStartBlocked = o.optJSONArray("backgroundStartBlocked").strings().userScoped(),
+                backgroundStartAllowed = o.optJSONArray("backgroundStartAllowed").strings().userScoped(),
                 backgroundStartRules = o.optJSONArray("backgroundStartRules").stringList(),
                 backgroundRunningEnabled = o.optBoolean("backgroundRunningEnabled", defaults.backgroundRunningEnabled),
-                backgroundRunningKeep = o.optJSONArray("backgroundRunningKeep").strings(),
-                backgroundRunningCleanup = o.optJSONArray("backgroundRunningCleanup").strings(),
+                backgroundRunningKeep = o.optJSONArray("backgroundRunningKeep").strings().userScoped(),
+                backgroundRunningCleanup = o.optJSONArray("backgroundRunningCleanup").strings().userScoped(),
                 backgroundRunningDelayMs = o.optLong("backgroundRunningDelayMs", defaults.backgroundRunningDelayMs).coerceIn(0, 3_600_000),
                 manualCleanupRequestId = o.optLong("manualCleanupRequestId", defaults.manualCleanupRequestId),
                 skipForeground = o.optBoolean("skipForeground", defaults.skipForeground),
@@ -120,14 +120,14 @@ object ThanoxFeatureConfigCodec {
                 skipRecentTasks = o.optBoolean("skipRecentTasks", defaults.skipRecentTasks),
                 skipVpn = o.optBoolean("skipVpn", defaults.skipVpn),
                 taskCleanupEnabled = o.optBoolean("taskCleanupEnabled", defaults.taskCleanupEnabled),
-                taskCleanupPackages = o.optJSONArray("taskCleanupPackages").strings(),
+                taskCleanupPackages = o.optJSONArray("taskCleanupPackages").strings().userScoped(),
                 taskSkipNotifications = o.optBoolean("taskSkipNotifications", defaults.taskSkipNotifications),
                 taskSkipAudioFocus = o.optBoolean("taskSkipAudioFocus", defaults.taskSkipAudioFocus),
                 taskSkipVpn = o.optBoolean("taskSkipVpn", defaults.taskSkipVpn),
                 appOpsEnabled = o.optBoolean("appOpsEnabled", defaults.appOpsEnabled),
-                appOps = appOps,
+                appOps = appOps.userScoped(),
                 smartStandbyEnabled = o.optBoolean("smartStandbyEnabled", defaults.smartStandbyEnabled),
-                smartStandbyPackages = o.optJSONArray("smartStandbyPackages").strings(),
+                smartStandbyPackages = o.optJSONArray("smartStandbyPackages").strings().userScoped(),
                 standbyStopServices = o.optBoolean("standbyStopServices", defaults.standbyStopServices),
                 standbyUnbindServices = o.optBoolean("standbyUnbindServices", defaults.standbyUnbindServices),
                 standbyMarkInactive = o.optBoolean("standbyMarkInactive", defaults.standbyMarkInactive),
@@ -135,19 +135,19 @@ object ThanoxFeatureConfigCodec {
                 standbyBypassVisibleWindows = o.optBoolean("standbyBypassVisibleWindows", defaults.standbyBypassVisibleWindows),
                 standbyBlockServiceRestart = o.optBoolean("standbyBlockServiceRestart", defaults.standbyBlockServiceRestart),
                 wakeLockEnabled = o.optBoolean("wakeLockEnabled", defaults.wakeLockEnabled),
-                wakeLockRules = wakeLocks,
+                wakeLockRules = wakeLocks.userScoped(),
                 shortcutCleanerEnabled = o.optBoolean("shortcutCleanerEnabled", defaults.shortcutCleanerEnabled),
-                shortcutPackages = o.optJSONArray("shortcutPackages").strings(),
+                shortcutPackages = o.optJSONArray("shortcutPackages").strings().userScoped(),
                 shortcutCommonLabels = o.optJSONArray("shortcutCommonLabels").strings(),
                 shortcutCommonRegexes = if (o.has("shortcutCommonRegexes")) {
                     o.optJSONArray("shortcutCommonRegexes").strings()
                 } else defaults.shortcutCommonRegexes,
                 shortcutRules = if (o.has("shortcutRules")) shortcuts else defaults.shortcutRules,
                 sensorOffEnabled = o.optBoolean("sensorOffEnabled", defaults.sensorOffEnabled),
-                sensorModes = o.optJSONObject("sensorModes").intMap(),
+                sensorModes = o.optJSONObject("sensorModes").intMap().userScoped(),
                 privacyEnabled = o.optBoolean("privacyEnabled", defaults.privacyEnabled),
                 identityProfiles = profiles,
-                identityProfileByPackage = o.optJSONObject("identityProfileByPackage").stringMap(),
+                identityProfileByPackage = o.optJSONObject("identityProfileByPackage").stringMap().userScoped(),
                 appListVisibility = VisibilityConfigCodec.decode(o.optJSONObject("appListVisibility")?.toString())
             )
         }.getOrDefault(ThanoxFeatureConfig())
@@ -227,6 +227,12 @@ object ThanoxFeatureConfigCodec {
             if (value.isNotEmpty()) add(value)
         }
     }
+
+    private fun Set<String>.userScoped(): Set<String> =
+        mapTo(linkedSetOf()) { key -> if (':' in key) key else "0:$key" }
+
+    private fun <T> Map<String, T>.userScoped(): Map<String, T> =
+        entries.associate { (key, value) -> (if (':' in key) key else "0:$key") to value }
 
     private fun Collection<String>.toJsonArray() = JSONArray().also { array -> forEach(array::put) }
 
