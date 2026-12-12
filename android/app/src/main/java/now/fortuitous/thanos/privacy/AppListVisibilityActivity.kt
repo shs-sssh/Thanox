@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -785,6 +786,21 @@ private fun SettingsPage(
                 checked = config.detailLog,
                 onCheckedChange = { onConfigChange(config.copy(detailLog = it)) }
             )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("强制挂载 data")
+                    Text(
+                        "对已启用隐藏规则的应用强制使用 app data isolation 兼容行为",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Switch(
+                    checked = config.forceMountData,
+                    onCheckedChange = { onConfigChange(config.copy(forceMountData = it)) }
+                )
+            }
         }
         OutlinedTextField(
             value = maxLogSize,
