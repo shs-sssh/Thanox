@@ -933,6 +933,9 @@ private fun PermissionOperationsScreen(
     var groups by remember { mutableStateOf<List<PermissionOperationGroup>>(emptyList()) }
     var selectedOperation by remember { mutableStateOf<AppOpItem?>(null) }
     var search by remember { mutableStateOf("") }
+    var appSearch by remember(selectedOperation?.code) { mutableStateOf("") }
+    var selectedForPermission by remember(selectedOperation?.code) { mutableStateOf<Set<String>>(emptySet()) }
+    var batchModeExpanded by remember(selectedOperation?.code) { mutableStateOf(false) }
 
     BackHandler(enabled = selectedOperation != null) { selectedOperation = null }
 
@@ -1025,8 +1028,68 @@ private fun PermissionOperationsScreen(
                 val op = selectedOperation!!
                 val appOpsManager = remember { context.getSystemService(AppOpsManager::class.java) }
                 val appsForOperation = groups.firstOrNull { it.operation.code == op.code }?.apps.orEmpty()
+                val visibleAppsForOperation = appsForOperation.filter {
+                    appSearch.isBlank() || it.label.contains(appSearch, true) ||
+                        it.packageName.contains(appSearch, true)
+                }
+                val allVisibleSelected = visibleAppsForOperation.isNotEmpty() &&
+                    visibleAppsForOperation.all { it.packageName in selectedForPermission }
+
+                OutlinedTextField(
+                    value = appSearch,
+                    onValueChange = { appSearch = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    label = { Text("搜索此权限下的应用") },
+                    singleLine = true
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = allVisibleSelected,
+                        enabled = visibleAppsForOperation.isNotEmpty(),
+                        onCheckedChange = { checked ->
+                            val visiblePackages = visibleAppsForOperation.map { it.packageName }.toSet()
+                            selectedForPermission = if (checked) selectedForPermission + visiblePackages
+                                else selectedForPermission - visiblePackages
+                        }
+                    )
+                    Text("全选当前列表（${visibleAppsForOperation.size}）", Modifier.weight(1f))
+                    Text("已选 ${selectedForPermission.size}", style = MaterialTheme.typography.bodySmall)
+                    TextButton(
+                        onClick = { selectedForPermission = emptySet() },
+                        enabled = selectedForPermission.isNotEmpty()
+                    ) { Text("清除") }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    TextButton(
+                        onClick = { batchModeExpanded = true },
+                        enabled = selectedForPermission.isNotEmpty()
+                    ) { Text("批量设置模式") }
+                    DropdownMenu(
+                        expanded = batchModeExpanded,
+                        onDismissRequest = { batchModeExpanded = false }
+                    ) {
+                        listOf(0 to "允许", 1 to "忽略", 2 to "拒绝", 3 to "默认").forEach { (mode, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    val next = selectedForPermission.fold(config) { current, packageName ->
+                                        val rows = current.appOps[packageName].orEmpty()
+                                            .filterNot { it.op == op.code } + AppOpRule(op.code, mode)
+                                        current.copy(appOps = current.appOps + (packageName to rows))
+                                    }
+                                    onSave(next)
+                                    selectedForPermission = emptySet()
+                                    batchModeExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
                 LazyColumn(Modifier.weight(1f)) {
-                    items(appsForOperation, key = { it.packageName }) { app ->
+                    items(visibleAppsForOperation, key = { it.packageName }) { app ->
                         val configured = config.appOps[app.packageName]
                             ?.firstOrNull { it.op == op.code }?.mode
                         val currentMode = configured ?: runCatching {
@@ -1060,9 +1123,16 @@ private fun PermissionOperationsScreen(
                         }
                         var expanded by remember(app.packageName, op.code) { mutableStateOf(false) }
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Checkbox(
+                                checked = app.packageName in selectedForPermission,
+                                onCheckedChange = { checked ->
+                                    selectedForPermission = if (checked) selectedForPermission + app.packageName
+                                        else selectedForPermission - app.packageName
+                                }
+                            )
                             Column(Modifier.weight(1f)) {
                                 Text(app.label, style = MaterialTheme.typography.bodyLarge)
                                 Text(app.packageName, style = MaterialTheme.typography.bodySmall,
