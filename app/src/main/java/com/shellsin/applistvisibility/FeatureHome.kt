@@ -1825,7 +1825,6 @@ private fun PrivacySettingsScreen(
     var compareAppKey by remember { mutableStateOf("") }
 
     val fields = listOf(
-        "serial" to "设备序列号",
         "device_id" to "Device ID（旧版接口）",
         "android_id" to "Android ID",
         "line1_number" to "本机号码",
@@ -2141,11 +2140,6 @@ private fun PrivacySettingsScreen(
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(label, style = MaterialTheme.typography.labelLarge)
-                            Text(
-                                "$originalSource：${original ?: "暂未读取或系统未提供"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             OutlinedTextField(
                                 value = values[key].orEmpty(),
                                 onValueChange = { value ->
@@ -2154,8 +2148,13 @@ private fun PrivacySettingsScreen(
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                                label = { Text("伪装值（留空保持原始值）") },
+                                label = { Text("需要修改为（留空保持实际值）") },
                                 singleLine = true
+                            )
+                            Text(
+                                "实际值 · $originalSource：${original ?: "暂未读取或系统未提供"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
