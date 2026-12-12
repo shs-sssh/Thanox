@@ -755,7 +755,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                 .intercept { chain ->
                     try {
                         val intent = chain.args.firstOrNull() as? Intent
-                        val result = chain.proceed() as? android.content.pm.ResolveInfo ?: return@intercept chain.proceed()
+                        val rawResult = chain.proceed()
+                        val result = rawResult as? android.content.pm.ResolveInfo ?: return@intercept rawResult
                         val serviceInfo = result.serviceInfo ?: return@intercept result
                         if (intent == null) return@intercept result
                         val ints = method.parameterTypes.indices.filter {
