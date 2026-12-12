@@ -101,29 +101,26 @@ internal data class HomeApp(
     val fullUid: Int get() = userId * 100_000 + uid % 100_000
 }
 
-private suspend fun loadHomeApps(context: android.content.Context): List<HomeApp> {
-    var snapshot = emptyList<InstalledAppSnapshot>()
-    for (attempt in 0 until 6) {
-        snapshot = ConfigStore.installedApps(context)
-        if (snapshot.isNotEmpty()) break
-        delay(1_000L)
-    }
-    if (snapshot.isNotEmpty()) {
-        return snapshot.map { HomeApp(it.packageName, it.label, it.system, it.uid, it.userId) }
-    }
-    @Suppress("DEPRECATION")
-    return context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-        .map {
-            HomeApp(
-                it.packageName,
-                runCatching { it.loadLabel(context.packageManager).toString() }.getOrDefault(it.packageName),
-                (it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0,
-                it.uid
-            )
+private suspend fun loadHomeApps(context: android.content.Context): List<HomeApp> =
+    withContext(Dispatchers.IO) {
+        val snapshot = ConfigStore.installedApps(context)
+        if (snapshot.isNotEmpty()) {
+            snapshot.map { HomeApp(it.packageName, it.label, it.system, it.uid, it.userId) }
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+                .map {
+                    HomeApp(
+                        it.packageName,
+                        runCatching { it.loadLabel(context.packageManager).toString() }.getOrDefault(it.packageName),
+                        (it.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0,
+                        it.uid
+                    )
+                }
+                .distinctBy { it.key }
+                .sortedBy { it.label.lowercase() }
         }
-        .distinctBy { it.key }
-        .sortedBy { it.label.lowercase() }
-}
+    }
 
 internal enum class AppListFilter(val title: String) {
     THIRD_PARTY("第三方应用"),
@@ -176,7 +173,6 @@ internal enum class FeatureEntry(val iconRes: Int, val title: String, val summar
     SMART_STANDBY(R.drawable.ic_feature_standby, "乖巧模式", "管理应用进入后台后的服务和待机规则"),
     WAKE_LOCK(R.drawable.ic_feature_wakelock, "唤醒拦截", "按应用、标签和标志位管理唤醒锁"),
     SHORTCUTS(R.drawable.ic_feature_shortcuts, "净化快捷方式", "按标签规则清理应用动态快捷方式"),
-    SENSORS(R.drawable.ic_feature_sensors, "关闭传感器", "按应用设置传感器拦截模式"),
     PRIVACY(R.drawable.ic_feature_privacy, "隐匿", "按应用管理设备与 SIM 身份字段"),
     APP_VISIBILITY(R.drawable.ic_feature_privacy, "隐藏应用列表", "管理其他应用能够看到的应用"),
     ALL_APPS(R.drawable.ic_feature_apps, "查看全部应用", "查看已安装应用和应用信息")
@@ -199,7 +195,6 @@ private val homeFeatureGroups = listOf(
         listOf(
             FeatureEntry.PERMISSIONS,
             FeatureEntry.PRIVACY,
-            FeatureEntry.SENSORS,
             FeatureEntry.WAKE_LOCK
         )
     ),
@@ -476,7 +471,6 @@ private fun featureTint(entry: FeatureEntry): Color = when (entry) {
     FeatureEntry.SMART_STANDBY -> Color(0xFF26A69A)
     FeatureEntry.WAKE_LOCK -> Color(0xFFFFA726)
     FeatureEntry.SHORTCUTS -> Color(0xFF8D6E63)
-    FeatureEntry.SENSORS -> Color(0xFF29B6F6)
     FeatureEntry.PRIVACY -> Color(0xFFAB47BC)
     FeatureEntry.APP_VISIBILITY -> Color(0xFF5C6BC0)
     FeatureEntry.ALL_APPS -> Color(0xFF78909C)
@@ -563,8 +557,6 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                 }
             }
             FeatureEntry.SHORTCUTS -> key in config.shortcutPackages || name in config.shortcutPackages
-            FeatureEntry.SENSORS -> (config.sensorModes[key] ?: config.sensorModes[name]
-                ?: FeaturePolicyEngine.SensorMode.DEFAULT.value) != FeaturePolicyEngine.SensorMode.DEFAULT.value
             FeatureEntry.PRIVACY -> key in config.identityProfileByPackage || name in config.identityProfileByPackage
             else -> false
         }
@@ -624,11 +616,6 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
             FeatureEntry.SHORTCUTS -> base.copy(
                 shortcutCleanerEnabled = true,
                 shortcutPackages = if (enabled) base.shortcutPackages + key else base.shortcutPackages - key
-            )
-            FeatureEntry.SENSORS -> base.copy(
-                sensorOffEnabled = true,
-                sensorModes = if (enabled) base.sensorModes + (key to FeaturePolicyEngine.SensorMode.ALWAYS.value)
-                    else base.sensorModes - key
             )
             FeatureEntry.PRIVACY -> {
                 val profiles = if (base.identityProfiles.any { it.id == "default" }) base.identityProfiles
@@ -728,7 +715,6 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         FeatureEntry.SMART_STANDBY -> config.smartStandbyEnabled
         FeatureEntry.WAKE_LOCK -> config.wakeLockEnabled
         FeatureEntry.SHORTCUTS -> config.shortcutCleanerEnabled
-        FeatureEntry.SENSORS -> config.sensorOffEnabled
         FeatureEntry.PRIVACY -> config.privacyEnabled
         else -> false
     }
@@ -758,7 +744,6 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                         FeatureEntry.SMART_STANDBY -> config.copy(smartStandbyEnabled = value)
                         FeatureEntry.WAKE_LOCK -> config.copy(wakeLockEnabled = value)
                         FeatureEntry.SHORTCUTS -> config.copy(shortcutCleanerEnabled = value)
-                        FeatureEntry.SENSORS -> config.copy(sensorOffEnabled = value)
                         FeatureEntry.PRIVACY -> config.copy(privacyEnabled = value)
                         else -> config
                     }
@@ -1368,12 +1353,6 @@ private fun FeatureGlobalSettingsScreen(
                     }
                     Text("快捷方式标签与正则规则在应用详情中设置。")
                 }
-                FeatureEntry.SENSORS -> {
-                    SkipOption("启用传感器拦截策略", config.sensorOffEnabled) {
-                        save(config.copy(sensorOffEnabled = it))
-                    }
-                    Text("传感器拦截路径仍需补齐 system_server/原生服务侧实现；当前开关只保存策略，不代表拦截已生效。")
-                }
                 FeatureEntry.PRIVACY -> {
                     SkipOption("启用隐匿配置", config.privacyEnabled) {
                         save(config.copy(privacyEnabled = it))
@@ -1401,11 +1380,6 @@ internal fun featureAppStatus(entry: FeatureEntry, app: HomeApp, config: ThanoxF
         FeatureEntry.SMART_STANDBY -> if (key in config.smartStandbyPackages) "已加入乖巧模式" else "未启用"
         FeatureEntry.WAKE_LOCK -> "${config.wakeLockRules[key]?.size ?: 0} 条唤醒锁规则"
         FeatureEntry.SHORTCUTS -> if (key in config.shortcutPackages) "已启用快捷方式净化" else "未启用"
-        FeatureEntry.SENSORS -> when (config.sensorModes[key]) {
-            FeaturePolicyEngine.SensorMode.ON_START.value -> "启动后六秒拦截"
-            FeaturePolicyEngine.SensorMode.ALWAYS.value -> "始终拦截"
-            else -> "默认模式"
-        }
         FeatureEntry.PRIVACY -> if (key in config.identityProfileByPackage) "已绑定隐匿配置" else "未绑定配置"
         else -> ""
     }
@@ -1819,23 +1793,6 @@ private fun AppFeatureDetailScreen(
                                 val next = rule.copy(labelRegexes = rule.labelRegexes - pattern)
                                 update(config.copy(shortcutRules = config.shortcutRules.filterNot { it.packageName == app.key } + next))
                             }) { Text("删除") }
-                        }
-                    }
-                }
-                FeatureEntry.SENSORS -> {
-                    val mode = config.sensorModes[app.key] ?: 0
-                    Text("传感器拦截模式")
-                    listOf(
-                        0 to "默认（不拦截）",
-                        1 to "启动后前六秒拦截",
-                        2 to "始终拦截"
-                    ).forEach { (value, title) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(title, Modifier.weight(1f))
-                            Switch(mode == value, onCheckedChange = { checked ->
-                                val next = if (checked) config.sensorModes + (app.key to value) else config.sensorModes - app.key
-                                update(config.copy(sensorOffEnabled = true, sensorModes = next))
-                            })
                         }
                     }
                 }
