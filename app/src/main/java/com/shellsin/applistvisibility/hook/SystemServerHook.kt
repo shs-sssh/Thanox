@@ -694,7 +694,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                                                 state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
                                         }.getOrDefault(true)
                                     } ?: true
-                                    val callerIsSystem = callerUid < 10_000 && callerUid != 0 && callerUid != 2000
+                                    val callerIsSystem = callerUid < 10_000 && callerUid != 0 && callerUid != 2000 &&
+                                        method.name !in setOf("checkBroadcast", "checkService")
                                     FeaturePolicyEngine.shouldBlockBackgroundStart(
                                         cfg,
                                         FeaturePolicyEngine.StartRequest(
@@ -703,6 +704,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                                             callerPackage = callerPackages.firstOrNull(),
                                             callerPackages = callerPackages,
                                             targetUid = uid,
+                                            targetIsSystemOrCritical = uid?.let { isSystemOrCritical(context, it, target) } ?: false,
                                             isExplicitUserLaunch = false,
                                             isSystemCaller = callerIsSystem,
                                             targetIsForeground = targetProcess?.importance?.let {
@@ -759,7 +761,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         val info = chain.args.getOrNull(1) as? ApplicationInfo
                         val intentFlags = chain.args.getOrNull(3) as? Int
                         if (info == null || intentFlags == null ||
-                            intentFlags and 0x00000004 == 0 || info.uid < 10_000
+                            intentFlags and 0x00000004 == 0 || isSystemOrCritical(context, info.uid, info.packageName)
                         ) {
                             chain.proceed()
                         } else {
@@ -1730,9 +1732,22 @@ internal class SystemServerHook(private val module: XposedModule) {
     }
 
     private fun isSystemOrCritical(context: Context, uid: Int, packageName: String): Boolean {
-        if (uid < 10_000 || packageName in systemApps) return true
+        if (uid < 0 || uid % 100_000 < 10_000 || packageName in systemApps) return true
         return runCatching {
-            val packages = context.packageManager.getPackagesForUid(uid) ?: return@runCatching true
+            val pm = context.packageManager
+            val appInfoMethod = pm.javaClass.methods.firstOrNull {
+                it.name == "getApplicationInfoAsUser" && it.parameterTypes.size == 3 &&
+                    it.parameterTypes[0] == String::class.java &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    it.parameterTypes[2] == Int::class.javaPrimitiveType
+            }
+            val info = appInfoMethod?.invoke(pm, packageName, 0, userIdFromUid(uid))
+                as? ApplicationInfo
+            if (info != null && info.flags and (
+                    ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+                ) != 0
+            ) return@runCatching true
+            val packages = pm.getPackagesForUid(uid) ?: return@runCatching true
             packages.any { it in systemApps }
         }.getOrDefault(true)
     }
