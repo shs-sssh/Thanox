@@ -682,7 +682,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
             config = config,
             observedWakeLocks = wakeLockObservations.filter {
                 it.packageName == selectedApp!!.packageName &&
-                    it.userId == selectedApp!!.uid / 100_000
+                    it.userId == selectedApp!!.userId
             },
             onSave = ::persist,
             onBack = { selectedApp = null }
