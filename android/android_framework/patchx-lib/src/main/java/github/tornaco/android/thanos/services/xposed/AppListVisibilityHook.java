@@ -40,7 +40,14 @@ final class AppListVisibilityHook {
     private static final String CONFIG_KEY = "thanox.app_list_visibility.config";
     private static final String FILTER_COUNT_KEY = "thanox.app_list_visibility.filter_count";
     private static final String HOOK_STATUS_KEY = "thanox.app_list_visibility.hook_status";
-    private static final String LOG_KEY = "thanox.app_list_visibility.logs";
+    private static final String LOG_KEY = "thanox.app_list_visibility.logs.0";
+    private static final String[] LOG_KEYS = {
+            LOG_KEY,
+            "thanox.app_list_visibility.logs.1",
+            "thanox.app_list_visibility.logs.2",
+            "thanox.app_list_visibility.logs.3"
+    };
+    private static final int LOG_CHUNK_CHARS = 256 * 1024;
     private static final int SYSTEM_UID = 1000;
     private static final int DEFAULT_MAX_LOG_KB = 512;
     private static final long APP_DATA_ISOLATION_CHANGE_ID = 143937733L;
@@ -512,13 +519,25 @@ final class AppListVisibilityHook {
             RuleConfig config = CONFIG.get();
             String line = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT)
                     .format(new Date()) + " [" + level + "] " + message + "\n";
-            String old = prefs.getString(LOG_KEY, "");
-            String joined = (old == null ? "" : old) + line;
+            StringBuilder previous = new StringBuilder();
+            for (String key : LOG_KEYS) {
+                String chunk = prefs.getString(key, "");
+                if (chunk != null) previous.append(chunk);
+            }
+
+            String joined = previous.append(line).toString();
             int maxChars = normalizeMaxLogSize(config.maxLogSize) * 1024;
             if (joined.length() > maxChars) {
                 joined = joined.substring(joined.length() - maxChars);
             }
-            prefs.putString(LOG_KEY, joined);
+
+            for (int index = 0; index < LOG_KEYS.length; index++) {
+                int start = index * LOG_CHUNK_CHARS;
+                String chunk = start < joined.length()
+                        ? joined.substring(start, Math.min(start + LOG_CHUNK_CHARS, joined.length()))
+                        : "";
+                prefs.putString(LOG_KEYS[index], chunk);
+            }
         } catch (Throwable ignored) {
             // Log storage is best effort and cannot change filtering behavior.
         }
