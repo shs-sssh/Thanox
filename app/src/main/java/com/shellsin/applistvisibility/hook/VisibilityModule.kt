@@ -8,7 +8,6 @@ import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
 class VisibilityModule : XposedModule() {
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         log(Log.INFO, TAG, "Module loaded in ${param.processName}")
-        if (param.processName != "system_server") detach()
     }
 
     override fun onSystemServerStarting(param: SystemServerStartingParam) {
