@@ -1401,13 +1401,16 @@ internal class SystemServerHook(private val module: XposedModule) {
             if (cfg.taskSkipAudioFocus && audioUids == null) return
             val vpnUids = if (cfg.taskSkipVpn) activeVpnUids(context) else emptySet()
             if (cfg.taskSkipVpn && vpnUids == null) return
+            val activityManager = context.getSystemService(ActivityManager::class.java) ?: return
+            val remainingTasks = recentTaskKeys(activityManager) ?: return
             val packageUid = packageUidForUser(context, pkg, userId) ?: return
-            val process = context.getSystemService(ActivityManager::class.java)?.runningAppProcesses
+            val process = activityManager.runningAppProcesses
                 ?.firstOrNull { it.uid == packageUid }
             val state = FeaturePolicyEngine.CleanupContext(
                 packageRef = PackageUser(pkg, userId),
                 hasAudioFocus = packageUid in audioUids.orEmpty(),
                 hasNotification = "$userId:$pkg" in notifications.orEmpty(),
+                hasRecentTask = "$userId:$pkg" in remainingTasks,
                 hasVpn = packageUid in vpnUids.orEmpty(),
                 isSystemOrCritical = isSystemOrCritical(context, packageUid, pkg),
                 hasForegroundService = process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE } == true
