@@ -94,16 +94,16 @@ internal data class HomeApp(
     val packageName: String,
     val label: String,
     val system: Boolean,
-    val uid: Int
+    val uid: Int,
+    val userId: Int = uid / 100_000
 ) {
-    val userId: Int get() = uid / 100_000
     val key: String get() = "$userId:$packageName"
 }
 
 private fun loadHomeApps(context: android.content.Context): List<HomeApp> {
     val snapshot = ConfigStore.installedApps(context)
     if (snapshot.isNotEmpty()) {
-        return snapshot.map { HomeApp(it.packageName, it.label, it.system, it.uid) }
+        return snapshot.map { HomeApp(it.packageName, it.label, it.system, it.uid, it.userId) }
     }
     @Suppress("DEPRECATION")
     return context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
