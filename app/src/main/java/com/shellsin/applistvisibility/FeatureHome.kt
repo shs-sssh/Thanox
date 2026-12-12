@@ -1015,6 +1015,8 @@ private fun FeatureGlobalSettingsScreen(
     onBack: () -> Unit
 ) {
     fun save(next: ThanoxFeatureConfig) = onSave(next)
+    var startRuleInput by remember(entry) { mutableStateOf("") }
+    var startRuleError by remember(entry) { mutableStateOf("") }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -1030,7 +1032,45 @@ private fun FeatureGlobalSettingsScreen(
         ) {
             Text(entry.summary, style = MaterialTheme.typography.bodySmall)
             when (entry) {
-                FeatureEntry.BACKGROUND_START -> Text("默认策略：所有应用均允许。仅加入拦截名单的应用会被阻止。")
+                FeatureEntry.BACKGROUND_START -> {
+                    Text("默认策略：所有应用均允许。关闭应用列表中的开关才会拦截该应用。")
+                    Text("规则格式：ALLOW caller.package target.package 或 DENY caller.package target.package；支持 *、THIS、SHELL、ROOT。")
+                    OutlinedTextField(
+                        value = startRuleInput,
+                        onValueChange = { startRuleInput = it; startRuleError = "" },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("后台启动规则") },
+                        singleLine = true
+                    )
+                    Button(
+                        onClick = {
+                            val parts = startRuleInput.trim().split(Regex("\\s+"))
+                            if (parts.size == 3 && parts[0].uppercase() in setOf("ALLOW", "DENY")) {
+                                val normalized = "${parts[0].uppercase()} ${parts[1]} ${parts[2]}"
+                                save(config.copy(backgroundStartRules = config.backgroundStartRules + normalized))
+                                startRuleInput = ""
+                                startRuleError = ""
+                            } else {
+                                startRuleError = "规则必须由 ALLOW/DENY、调用方、目标应用三部分组成"
+                            }
+                        },
+                        enabled = startRuleInput.isNotBlank()
+                    ) { Text("添加规则") }
+                    if (startRuleError.isNotBlank()) {
+                        Text(startRuleError, color = MaterialTheme.colorScheme.error)
+                    }
+                    config.backgroundStartRules.forEachIndexed { index, rule ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(rule, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = {
+                                save(config.copy(backgroundStartRules = config.backgroundStartRules.filterIndexed { i, _ -> i != index }))
+                            }) { Text("删除") }
+                        }
+                    }
+                }
                 FeatureEntry.BACKGROUND_RUNNING -> {
                     Text("息屏后延迟：${config.backgroundRunningDelayMs / 1000} 秒")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
