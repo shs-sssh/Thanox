@@ -1280,6 +1280,7 @@ private fun FeatureGlobalSettingsScreen(
                 FeatureEntry.SMART_STANDBY -> {
                     Text("由 system_server 统一处理，不需要为应用单独申请作用域。")
                     SkipOption("停止后台服务", config.standbyStopServices) { save(config.copy(standbyStopServices = it)) }
+                    SkipOption("解绑应用发起的服务连接", config.standbyUnbindServices) { save(config.copy(standbyUnbindServices = it)) }
                     SkipOption("标记为非活跃", config.standbyMarkInactive) { save(config.copy(standbyMarkInactive = it)) }
                     SkipOption("有通知时跳过", config.standbyBypassNotifications) { save(config.copy(standbyBypassNotifications = it)) }
                     SkipOption("有可见窗口时跳过", config.standbyBypassVisibleWindows) { save(config.copy(standbyBypassVisibleWindows = it)) }
@@ -1288,7 +1289,7 @@ private fun FeatureGlobalSettingsScreen(
                 FeatureEntry.PERMISSIONS -> Text("权限模式在应用详情中设置。")
                 FeatureEntry.WAKE_LOCK -> Text("唤醒锁标签规则在应用详情中设置。")
                 FeatureEntry.SHORTCUTS -> Text("快捷方式标签与正则规则在应用详情中设置。")
-                FeatureEntry.SENSORS -> Text("传感器拦截由 system_server 统一处理，无需为每个应用申请 Xposed 作用域。")
+                FeatureEntry.SENSORS -> Text("当前 Java 实现拦截的是目标应用进程内的 SensorManager 调用；仅挂载 system_server/Android 框架作用域不会进入目标应用进程，因此这项目前不能按原版逻辑保证生效。不会擅自要求你逐个添加应用作用域，仍需补齐真正的系统服务/原生层拦截路径。")
                 FeatureEntry.PRIVACY -> Text("设备与 SIM 身份字段在应用详情中设置。")
                 else -> Unit
             }
