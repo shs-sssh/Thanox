@@ -368,23 +368,53 @@ internal class SystemServerHook(private val module: XposedModule) {
                             ) {
                                 chain.proceed()
                             } else {
+                                val callerPackages = context.packageManager.getPackagesForUid(callerUid)?.toSet().orEmpty()
+                                val resolvedActivity = if (receiverUid == null && intent.component == null && intent.getPackage() == null) {
+                                    runCatching { context.packageManager.resolveActivity(intent, 0)?.activityInfo }.getOrNull()
+                                } else null
                                 val targetPackages = if (receiverUid != null) {
                                     context.packageManager.getPackagesForUid(receiverUid)?.toList().orEmpty()
                                 } else {
-                                    listOfNotNull(intent.component?.packageName ?: intent.getPackage() ?: context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName)
+                                    listOfNotNull(intent.component?.packageName ?: intent.getPackage() ?: resolvedActivity?.packageName)
                                 }
-                                val userId = receiverUid?.let(::userIdFromUid)
-                                    ?: userIdFromUid(callerUid)
-                                val callerPackages = context.packageManager.getPackagesForUid(callerUid)?.toSet().orEmpty()
+                                val targetUid = receiverUid ?: resolvedActivity?.applicationInfo?.uid
+                                val userId = targetUid?.let(::userIdFromUid) ?: userIdFromUid(callerUid)
+                                val activityManager = context.getSystemService(ActivityManager::class.java)
+                                val running = activityManager?.runningAppProcesses.orEmpty()
                                 val blocked = targetPackages.any { target ->
-                                    target !in callerPackages && FeaturePolicyEngine.shouldBlockBackgroundStart(
+                                    val uid = targetUid ?: packageUidForUser(context, target, userId)
+                                    val targetProcess = running.firstOrNull { process ->
+                                        (uid == null || process.uid == uid) && target in process.pkgList.orEmpty()
+                                    }
+                                    val componentEnabled = intent.component?.let { component ->
+                                        runCatching {
+                                            val state = context.packageManager.getComponentEnabledSetting(component)
+                                            state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED &&
+                                                state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER &&
+                                                state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
+                                        }.getOrDefault(true)
+                                    } ?: true
+                                    val callerIsSystem = callerUid < 10_000 && callerUid != 0 && callerUid != 2000
+                                    FeaturePolicyEngine.shouldBlockBackgroundStart(
                                         cfg,
                                         FeaturePolicyEngine.StartRequest(
                                             target = PackageUser(target, userId),
                                             callerUid = callerUid,
                                             callerPackage = callerPackages.firstOrNull(),
+                                            callerPackages = callerPackages,
+                                            targetUid = uid,
                                             isExplicitUserLaunch = false,
-                                            isSystemCaller = false
+                                            isSystemCaller = callerIsSystem,
+                                            targetIsForeground = targetProcess?.importance?.let {
+                                                it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+                                            } == true,
+                                            targetProcessRunning = targetProcess != null,
+                                            targetHasAccessibilityService = hasEnabledAccessibilityService(context, target),
+                                            isDefaultIme = isDefaultInputMethod(context, target),
+                                            isDefaultSmsApp = isDefaultSmsApplication(context, target),
+                                            targetComponentEnabled = componentEnabled,
+                                            targetInSmartStandby = cfg.smartStandbyEnabled &&
+                                                (target in cfg.smartStandbyPackages || "$userId:$target" in cfg.smartStandbyPackages)
                                         )
                                     )
                                 }
@@ -404,6 +434,28 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
         log(Log.INFO, "Background-start hooks installed: ${methods.size}")
     }
+
+    private fun hasEnabledAccessibilityService(context: Context, packageName: String): Boolean {
+        val enabled = android.provider.Settings.Secure.getString(
+            context.contentResolver,
+            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty()
+        return enabled.split(':').any { raw ->
+            android.content.ComponentName.unflattenFromString(raw)?.packageName == packageName
+        }
+    }
+
+    private fun isDefaultInputMethod(context: Context, packageName: String): Boolean {
+        val value = android.provider.Settings.Secure.getString(
+            context.contentResolver,
+            android.provider.Settings.Secure.DEFAULT_INPUT_METHOD
+        ) ?: return false
+        return android.content.ComponentName.unflattenFromString(value)?.packageName == packageName
+    }
+
+    private fun isDefaultSmsApplication(context: Context, packageName: String): Boolean =
+        runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(context) == packageName }
+            .getOrDefault(false)
 
     private fun isHomeCaller(context: Context, uid: Int): Boolean = runCatching {
         val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
