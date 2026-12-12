@@ -11,6 +11,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Binder
+import android.os.IBinder
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -18,6 +19,8 @@ import android.util.Log
 import com.shellsin.applistvisibility.ConfigStore
 import com.shellsin.applistvisibility.FeaturePolicyEngine
 import com.shellsin.applistvisibility.PackageUser
+import com.shellsin.applistvisibility.WakeLockObservation
+import com.shellsin.applistvisibility.WakeLockObservationCodec
 import com.shellsin.applistvisibility.ThanoxFeatureConfig
 import com.shellsin.applistvisibility.ThanoxFeatureConfigCodec
 import com.shellsin.applistvisibility.VisibilityConfig
@@ -37,6 +40,10 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val featureConfig = AtomicReference(ThanoxFeatureConfig())
     private val filterCount = AtomicInteger(0)
     private val standbyBlockedPackages = ConcurrentHashMap.newKeySet<String>()
+    private val wakeLockStateLock = Any()
+    private val wakeLockObservations = LinkedHashMap<String, WakeLockObservation>()
+    private val wakeLockTokens = java.util.IdentityHashMap<IBinder, String>()
+    @Volatile private var wakeLockSnapshotPending = false
     private val lastLoggedCaller = AtomicReference<String?>(null)
     @Volatile private var installed = false
     @Volatile private var taskCallbackInstalled = false
@@ -756,18 +763,25 @@ internal class SystemServerHook(private val module: XposedModule) {
     private fun installWakeLockHook(loader: ClassLoader, context: Context) {
         runCatching {
             val service = loader.loadClass("com.android.server.power.PowerManagerService")
-            val methods = service.declaredMethods.filter {
+            val acquireMethods = service.declaredMethods.filter {
                 it.name == "acquireWakeLockInternal" && it.returnType == Void.TYPE &&
                     it.parameterTypes.firstOrNull()?.name == "android.os.IBinder"
             }
-            if (methods.isEmpty()) error("PowerManagerService.acquireWakeLockInternal not found")
-            methods.forEach { method ->
+            val releaseMethods = service.declaredMethods.filter {
+                it.name == "releaseWakeLockInternal" && it.returnType == Void.TYPE &&
+                    it.parameterTypes.firstOrNull()?.name == "android.os.IBinder"
+            }
+            if (acquireMethods.isEmpty()) error("PowerManagerService.acquireWakeLockInternal not found")
+            if (releaseMethods.isEmpty()) error("PowerManagerService.releaseWakeLockInternal not found; held-state tracking cannot work")
+
+            acquireMethods.forEach { method ->
                 method.isAccessible = true
                 module.hook(method)
                     .setPriority(XposedInterface.PRIORITY_HIGHEST)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
                         val args = chain.args
+                        val token = args.firstOrNull() as? IBinder
                         val modern = args.getOrNull(2) is Int && args.getOrNull(3) is String &&
                             args.getOrNull(4) is String
                         val flags = args.getOrNull(if (modern) 2 else 1) as? Int
@@ -775,24 +789,161 @@ internal class SystemServerHook(private val module: XposedModule) {
                         val pkg = args.getOrNull(if (modern) 4 else 3) as? String
                         val uid = args.getOrNull(if (modern) 7 else 6) as? Int
                         val cfg = currentFeatureConfig(context)
-                        if (cfg.wakeLockEnabled && flags != null && !tag.isNullOrBlank() &&
-                            !pkg.isNullOrBlank() && uid != null &&
-                            FeaturePolicyEngine.isWakeLockBlocked(
+                        val valid = token != null && flags != null && !tag.isNullOrBlank() &&
+                            !pkg.isNullOrBlank() && uid != null
+
+                        if (valid && cfg.wakeLockEnabled && FeaturePolicyEngine.isWakeLockBlocked(
                                 cfg,
-                                PackageUser(pkg, userIdFromUid(uid)),
-                                tag,
-                                flags
+                                PackageUser(pkg!!, userIdFromUid(uid!!)),
+                                tag!!,
+                                flags!!
                             )
                         ) {
-                            log(Log.INFO, "Blocked wake lock: package=$pkg tag=$tag flags=0x${flags.toString(16)}")
+                            recordWakeLockObservation(
+                                context, tag, flags, pkg, userIdFromUid(uid), token,
+                                blocked = true, acquired = false
+                            )
+                            log(Log.INFO, "Blocked wake lock request: package=$pkg tag=$tag flags=0x${flags.toString(16)}")
                             null
                         } else {
-                            chain.proceed()
+                            val result = chain.proceed()
+                            if (valid && isWakeLockRegistered(chain.thisObject, token!!)) {
+                                recordWakeLockObservation(
+                                    context, tag!!, flags!!, pkg!!, userIdFromUid(uid!!), token,
+                                    blocked = false, acquired = true
+                                )
+                            }
+                            result
                         }
                     }
             }
-            log(Log.INFO, "Wake-lock acquisition hooks installed: ${methods.size}")
-        }.onFailure { log(Log.WARN, "Wake-lock hook unavailable: $it"); throw it }
+
+            releaseMethods.forEach { method ->
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val token = chain.args.firstOrNull() as? IBinder
+                        val result = chain.proceed()
+                        if (token != null) recordWakeLockRelease(context, token)
+                        result
+                    }
+            }
+            log(
+                Log.INFO,
+                "Wake-lock tracking hooks installed: acquire=${acquireMethods.size}, release=${releaseMethods.size}"
+            )
+        }.onFailure { log(Log.WARN, "Wake-lock hooks unavailable: $it"); throw it }
+    }
+
+    private fun isWakeLockRegistered(service: Any?, token: IBinder): Boolean = runCatching {
+        if (service == null) return@runCatching true
+        val listField = generateSequence(service.javaClass as Class<*>?) { it.superclass }
+            .mapNotNull { type -> runCatching { type.getDeclaredField("mWakeLocks") }.getOrNull() }
+            .firstOrNull() ?: return@runCatching true
+        listField.isAccessible = true
+        val locks = listField.get(service) as? Iterable<*> ?: return@runCatching true
+        locks.any { wakeLock ->
+            if (wakeLock == null) false
+            else {
+                val tokenField = generateSequence(wakeLock.javaClass as Class<*>?) { it.superclass }
+                    .mapNotNull { type -> runCatching { type.getDeclaredField("mLock") }.getOrNull() }
+                    .firstOrNull() ?: return@any false
+                tokenField.isAccessible = true
+                tokenField.get(wakeLock) === token
+            }
+        }
+    }.getOrDefault(true)
+
+    private fun recordWakeLockObservation(
+        context: Context,
+        tag: String,
+        flags: Int,
+        packageName: String,
+        userId: Int,
+        token: IBinder?,
+        blocked: Boolean,
+        acquired: Boolean
+    ) {
+        val now = System.currentTimeMillis()
+        synchronized(wakeLockStateLock) {
+            val key = "$userId:$packageName:$flags:$tag"
+            if (acquired && token != null) {
+                val oldKey = wakeLockTokens.put(token, key)
+                if (oldKey != null && oldKey != key) decrementWakeLockCountLocked(oldKey, now)
+            }
+            val previous = wakeLockObservations[key]
+            val sameTokenAlreadyHeld = acquired && token != null && wakeLockTokens[token] == key &&
+                previous?.isHeld == true && previous.lastSeenAt == now
+            val heldCount = when {
+                !acquired -> previous?.heldCount ?: 0
+                sameTokenAlreadyHeld -> previous?.heldCount ?: 1
+                else -> (previous?.heldCount ?: 0) + 1
+            }
+            wakeLockObservations[key] = WakeLockObservation(
+                tag = tag,
+                flags = flags,
+                packageName = packageName,
+                userId = userId,
+                firstSeenAt = previous?.firstSeenAt ?: now,
+                lastSeenAt = now,
+                heldCount = heldCount,
+                blocked = blocked
+            )
+            trimWakeLockHistoryLocked()
+        }
+        scheduleWakeLockSnapshot(context)
+    }
+
+    private fun recordWakeLockRelease(context: Context, token: IBinder) {
+        val now = System.currentTimeMillis()
+        val changed = synchronized(wakeLockStateLock) {
+            val key = wakeLockTokens.remove(token) ?: return@synchronized false
+            decrementWakeLockCountLocked(key, now)
+            true
+        }
+        if (changed) scheduleWakeLockSnapshot(context)
+    }
+
+    private fun decrementWakeLockCountLocked(key: String, now: Long) {
+        val previous = wakeLockObservations[key] ?: return
+        wakeLockObservations[key] = previous.copy(
+            lastSeenAt = now,
+            heldCount = (previous.heldCount - 1).coerceAtLeast(0)
+        )
+    }
+
+    private fun trimWakeLockHistoryLocked() {
+        while (wakeLockObservations.size > 300) {
+            val oldest = wakeLockObservations.values
+                .filterNot { it.isHeld }
+                .minByOrNull { it.lastSeenAt } ?: break
+            wakeLockObservations.remove(oldest.key)
+        }
+    }
+
+    private fun scheduleWakeLockSnapshot(context: Context) {
+        synchronized(wakeLockStateLock) {
+            if (wakeLockSnapshotPending) return
+            wakeLockSnapshotPending = true
+        }
+        cleanupHandler.postDelayed({
+            val snapshot = synchronized(wakeLockStateLock) {
+                wakeLockSnapshotPending = false
+                wakeLockObservations.values.sortedByDescending { it.lastSeenAt }
+            }
+            runCatching {
+                val extras = android.os.Bundle().apply {
+                    putString("json", WakeLockObservationCodec.encode(snapshot))
+                }
+                val result = context.contentResolver.call(
+                    ConfigStore.CONFIG_URI, "setWakeLockSnapshot", null, extras
+                )
+                check(result?.getBoolean("ok") == true) {
+                    result?.getString("error") ?: "Unable to publish wake-lock snapshot"
+                }
+            }.onFailure { log(Log.WARN, "Unable to publish wake-lock snapshot: $it") }
+        }, 250L)
     }
 
     private fun installTaskRemovalHook(loader: ClassLoader, context: Context?) {
