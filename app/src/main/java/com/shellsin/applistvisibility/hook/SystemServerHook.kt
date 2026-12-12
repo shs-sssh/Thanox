@@ -584,8 +584,15 @@ internal class SystemServerHook(private val module: XposedModule) {
                             result
                         } else {
                             val strings = chain.args.filterIsInstance<String>()
-                            val targetPackage = strings.firstOrNull { it in cfg.shortcutPackages }
-                                ?: strings.getOrNull(1)
+                            val targetPackage = when {
+                                method.parameterTypes.getOrNull(0) == String::class.java &&
+                                    method.parameterTypes.getOrNull(1) == Int::class.javaPrimitiveType ->
+                                    chain.args.getOrNull(0) as? String
+                                method.parameterTypes.getOrNull(1) == String::class.java &&
+                                    method.parameterTypes.getOrNull(3) == String::class.java ->
+                                    chain.args.getOrNull(3) as? String
+                                else -> strings.firstOrNull { it in cfg.shortcutPackages } ?: strings.getOrNull(1)
+                            }
                             if (targetPackage.isNullOrBlank() || targetPackage !in cfg.shortcutPackages) {
                                 result
                             } else {
