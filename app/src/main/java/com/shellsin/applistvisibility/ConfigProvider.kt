@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Process
+import org.json.JSONObject
 
 class ConfigProvider : ContentProvider() {
     private fun preferences() = requireNotNull(context)
@@ -22,13 +23,43 @@ class ConfigProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
-        if (!allowedCaller()) return Bundle().apply { putString("error", "caller_not_allowed") }
+        if (!allowedCaller() && method != "recordIdentityValue") {
+            return Bundle().apply { putString("error", "caller_not_allowed") }
+        }
         val prefs = preferences()
         return when (method) {
             "getConfig" -> Bundle().apply { putString("json", prefs.getString("config", null)) }
             "getFeatureConfig" -> Bundle().apply { putString("json", prefs.getString("feature_config", null)) }
             "getWakeLockSnapshot" -> Bundle().apply {
                 putString("json", prefs.getString("wake_lock_snapshot", "[]"))
+            }
+            "recordIdentityValue" -> Bundle().apply {
+                val callerUid = Binder.getCallingUid()
+                val packageName = extras?.getString("packageName").orEmpty()
+                val field = extras?.getString("field").orEmpty()
+                val value = extras?.getString("value").orEmpty()
+                val validFields = setOf(
+                    "device_id", "android_id", "line1_number", "sim_serial",
+                    "sim_country_iso", "sim_operator", "sim_operator_name",
+                    "network_country_iso", "network_operator", "network_operator_name",
+                    "imei_0", "imei_1", "imei_2", "meid_0", "meid_1", "meid_2"
+                )
+                val verified = runCatching {
+                    require(callerUid >= 10_000)
+                    require(packageName.isNotBlank() && field in validFields && value.isNotBlank())
+                    requireNotNull(requireNotNull(context).getSystemService(android.app.AppOpsManager::class.java))
+                        .checkPackage(callerUid, packageName)
+                }.isSuccess
+                if (!verified) {
+                    putString("error", "identity_caller_or_value_invalid")
+                } else {
+                    val snapshot = runCatching {
+                        JSONObject(prefs.getString("identity_snapshot", "{}"))
+                    }.getOrDefault(JSONObject())
+                    snapshot.put("${callerUid / 100_000}:$packageName:$field", value)
+                    check(prefs.edit().putString("identity_snapshot", snapshot.toString()).commit())
+                    putBoolean("ok", true)
+                }
             }
             "getIdentitySnapshot" -> Bundle().apply {
                 putString("json", prefs.getString("identity_snapshot", "{}"))
