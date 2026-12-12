@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: standalone-thanox-11-functions-${{ github.ref }}
+  group: standalone-thanox-11-functions-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
