@@ -41,6 +41,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     @Volatile private var installed = false
     @Volatile private var taskCallbackInstalled = false
     @Volatile private var taskConstructorHooksInstalled = false
+    @Volatile private var taskLifecycleHookInstalled = false
     @Volatile private var configLoaded = false
     private val cleanupHandler = Handler(Looper.getMainLooper())
     @Volatile private var cleanupRunnable: Runnable? = null
@@ -780,9 +781,39 @@ internal class SystemServerHook(private val module: XposedModule) {
     }
 
     private fun installTaskRemovalHook(loader: ClassLoader, context: Context?) {
-        if (taskConstructorHooksInstalled) return
         runCatching {
+            val lifecycleClass = loader.loadClass("com.android.server.wm.ActivityTaskManagerService\\$Lifecycle")
+            val onStartMethods = lifecycleClass.declaredMethods.filter {
+                it.name == "onStart" && it.parameterTypes.isEmpty()
+            }
+            if (onStartMethods.isEmpty()) error("ActivityTaskManagerService.Lifecycle.onStart not found")
+            onStartMethods.forEach { method ->
+                if (!taskLifecycleHookInstalled) {
+                    method.isAccessible = true
+                    module.hook(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            if (!taskCallbackInstalled) {
+                                val lifecycle = chain.thisObject
+                                val service = runCatching {
+                                    lifecycle?.javaClass?.methods?.firstOrNull {
+                                        it.name == "getService" && it.parameterTypes.isEmpty()
+                                    }?.invoke(lifecycle)
+                                }.getOrNull()
+                                val currentContext = context ?: getSystemContext()
+                                if (service != null && currentContext != null) {
+                                    runCatching { registerTaskCallback(service, loader, currentContext) }
+                                        .onFailure { log(Log.WARN, "Recent-task callback registration from lifecycle failed: $it") }
+                                }
+                            }
+                            result
+                        }
+                }
+            }
+            taskLifecycleHookInstalled = true
             val atmClass = loader.loadClass("com.android.server.wm.ActivityTaskManagerService")
+            if (taskConstructorHooksInstalled) return@runCatching
             atmClass.declaredConstructors.forEach { constructor ->
                 constructor.isAccessible = true
                 module.hook(constructor)
