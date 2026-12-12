@@ -135,7 +135,10 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
     var wakeLockFlags by remember { mutableStateOf("1") }
     var appOpsPackage by remember { mutableStateOf("") }
     var appOpCode by remember { mutableStateOf("0") }
-    var appOpMode by remember { mutableStateOf("1") }\n    var shortcutPackage by remember { mutableStateOf("") }\n    var shortcutLabel by remember { mutableStateOf("") }\n    var shortcutRegex by remember { mutableStateOf(false) }
+    var appOpMode by remember { mutableStateOf("1") }
+    var shortcutPackage by remember { mutableStateOf("") }
+    var shortcutLabel by remember { mutableStateOf("") }
+    var shortcutRegex by remember { mutableStateOf(false) }
 
     val selectedPackages = when (entry) {
         FeatureEntry.BACKGROUND_START -> config.backgroundStartBlocked + config.backgroundStartAllowed
@@ -252,7 +255,34 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
             if (entry == FeatureEntry.PRIVACY) {
                 Text("身份配置文件与字段编辑入口尚未接入；此处只保存应用选择。")
             }
-            if (entry == FeatureEntry.SHORTCUTS) {\n                Text("按应用配置需要清理的动态快捷方式标签；正则规则仅匹配动态快捷方式。")\n                if (shortcutPackage.isNotBlank()) {\n                    Text("当前应用：$shortcutPackage")\n                    OutlinedTextField(value = shortcutLabel, onValueChange = { shortcutLabel = it }, modifier = Modifier.fillMaxWidth(), label = { Text(if (shortcutRegex) "标签正则表达式" else "精确标签") }, singleLine = true)\n                    SkipOption("使用正则表达式", shortcutRegex) { shortcutRegex = it }\n                    Button(onClick = {\n                        if (shortcutLabel.isNotBlank()) {\n                            val old = config.shortcutRules.firstOrNull { it.packageName == shortcutPackage } ?: ShortcutRule(shortcutPackage, emptySet(), emptySet())\n                            val updated = if (shortcutRegex) old.copy(labelRegexes = old.labelRegexes + shortcutLabel) else old.copy(exactLabels = old.exactLabels + shortcutLabel)\n                            persist(config.copy(shortcutRules = config.shortcutRules.filterNot { it.packageName == shortcutPackage } + updated))\n                            shortcutLabel = ""\n                        }\n                    }) { Text("添加快捷方式规则") }\n                    config.shortcutRules.firstOrNull { it.packageName == shortcutPackage }?.let { rules ->\n                        (rules.exactLabels.map { it to false } + rules.labelRegexes.map { it to true }).forEach { (label, regex) ->\n                            Row(verticalAlignment = Alignment.CenterVertically) {\n                                Text((if (regex) "正则：" else "精确：") + label, modifier = Modifier.weight(1f))\n                                TextButton(onClick = {\n                                    val updated = if (regex) rules.copy(labelRegexes = rules.labelRegexes - label) else rules.copy(exactLabels = rules.exactLabels - label)\n                                    persist(config.copy(shortcutRules = config.shortcutRules.filterNot { it.packageName == shortcutPackage } + updated))\n                                }) { Text("删除") }\n                            }\n                        }\n                    }\n                }\n            }\n            if (entry == FeatureEntry.PERMISSIONS) {
+            if (entry == FeatureEntry.SHORTCUTS) {
+                Text("按应用配置需要清理的动态快捷方式标签；正则规则仅匹配动态快捷方式。")
+                if (shortcutPackage.isNotBlank()) {
+                    Text("当前应用：$shortcutPackage")
+                    OutlinedTextField(value = shortcutLabel, onValueChange = { shortcutLabel = it }, modifier = Modifier.fillMaxWidth(), label = { Text(if (shortcutRegex) "标签正则表达式" else "精确标签") }, singleLine = true)
+                    SkipOption("使用正则表达式", shortcutRegex) { shortcutRegex = it }
+                    Button(onClick = {
+                        if (shortcutLabel.isNotBlank()) {
+                            val old = config.shortcutRules.firstOrNull { it.packageName == shortcutPackage } ?: ShortcutRule(shortcutPackage, emptySet(), emptySet())
+                            val updated = if (shortcutRegex) old.copy(labelRegexes = old.labelRegexes + shortcutLabel) else old.copy(exactLabels = old.exactLabels + shortcutLabel)
+                            persist(config.copy(shortcutRules = config.shortcutRules.filterNot { it.packageName == shortcutPackage } + updated))
+                            shortcutLabel = ""
+                        }
+                    }) { Text("添加快捷方式规则") }
+                    config.shortcutRules.firstOrNull { it.packageName == shortcutPackage }?.let { rules ->
+                        (rules.exactLabels.map { it to false } + rules.labelRegexes.map { it to true }).forEach { (label, regex) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text((if (regex) "正则：" else "精确：") + label, modifier = Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    val updated = if (regex) rules.copy(labelRegexes = rules.labelRegexes - label) else rules.copy(exactLabels = rules.exactLabels - label)
+                                    persist(config.copy(shortcutRules = config.shortcutRules.filterNot { it.packageName == shortcutPackage } + updated))
+                                }) { Text("删除") }
+                            }
+                        }
+                    }
+                }
+            }
+            if (entry == FeatureEntry.PERMISSIONS) {
                 Text("AppOps 模式：允许、忽略、拒绝、默认、前台。需在应用行中进一步配置操作项。")
             }
             OutlinedTextField(
@@ -270,7 +300,19 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                             Text(app.label)
                             Text(app.packageName, style = MaterialTheme.typography.bodySmall)
                         }
-                        if (entry == FeatureEntry.BACKGROUND_START) {\n                            val allowed = app.packageName in config.backgroundStartAllowed\n                            TextButton(onClick = {\n                                persist(config.copy(\n                                    backgroundStartAllowed = if (allowed) config.backgroundStartAllowed - app.packageName else config.backgroundStartAllowed + app.packageName,\n                                    backgroundStartBlocked = config.backgroundStartBlocked - app.packageName\n                                ))\n                            }) { Text(if (allowed) "设为拦截" else "设为允许") }\n                        }\n                        if (entry == FeatureEntry.SHORTCUTS && app.packageName in selectedPackages) {\n                            TextButton(onClick = { shortcutPackage = app.packageName }) { Text("配置标签") }\n                        }\n                        if (entry == FeatureEntry.PERMISSIONS && app.packageName in selectedPackages) {
+                        if (entry == FeatureEntry.BACKGROUND_START) {
+                            val allowed = app.packageName in config.backgroundStartAllowed
+                            TextButton(onClick = {
+                                persist(config.copy(
+                                    backgroundStartAllowed = if (allowed) config.backgroundStartAllowed - app.packageName else config.backgroundStartAllowed + app.packageName,
+                                    backgroundStartBlocked = config.backgroundStartBlocked - app.packageName
+                                ))
+                            }) { Text(if (allowed) "设为拦截" else "设为允许") }
+                        }
+                        if (entry == FeatureEntry.SHORTCUTS && app.packageName in selectedPackages) {
+                            TextButton(onClick = { shortcutPackage = app.packageName }) { Text("配置标签") }
+                        }
+                        if (entry == FeatureEntry.PERMISSIONS && app.packageName in selectedPackages) {
                             TextButton(onClick = { appOpsPackage = app.packageName }) { Text("设置操作") }
                         }
                         if (entry == FeatureEntry.WAKE_LOCK && app.packageName in selectedPackages) {
