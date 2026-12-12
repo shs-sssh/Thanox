@@ -776,8 +776,8 @@ internal class SystemServerHook(private val module: XposedModule) {
             .filter { method ->
                 val p = method.parameterTypes
                 method.name == "resolveService" && p.size >= 5 && p[0] == Intent::class.java &&
-                    p.lastOrNull() == Int::class.javaPrimitiveType &&
-                    p.getOrNull(p.size - 2) == Int::class.javaPrimitiveType &&
+                    p[1] == String::class.java && p[3] == Int::class.javaPrimitiveType &&
+                    p[4] == Int::class.javaPrimitiveType &&
                     method.returnType.name == "android.content.pm.ResolveInfo"
             }.distinctBy { it.toGenericString() }.toList()
         if (resolveMethods.isEmpty()) error("PackageManagerInternal.resolveService(Intent, ..., userId, callingUid) not found")
@@ -793,11 +793,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                     val serviceInfo = result.serviceInfo ?: return@intercept result
                     try {
                         if (intent == null) return@intercept result
-                        val ints = method.parameterTypes.indices.filter {
-                            method.parameterTypes[it] == Int::class.javaPrimitiveType
-                        }
-                        val userId = ints.getOrNull(ints.size - 2)?.let { chain.args[it] as? Int } ?: return@intercept result
-                        val callerUid = ints.lastOrNull()?.let { chain.args[it] as? Int } ?: return@intercept result
+                        val userId = chain.args.getOrNull(3) as? Int ?: return@intercept result
+                        val callerUid = chain.args.getOrNull(4) as? Int ?: return@intercept result
                         val packageName = serviceInfo.packageName
                         val cfg = currentFeatureConfig(context)
                         val blockedByStandby = cfg.smartStandbyEnabled && cfg.standbyBlockServiceRestart &&
