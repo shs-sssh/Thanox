@@ -346,7 +346,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                                 val targetPackages = if (receiverUid != null) {
                                     context.packageManager.getPackagesForUid(receiverUid)?.toList().orEmpty()
                                 } else {
-                                    listOfNotNull(intent.component?.packageName ?: intent.getPackage())
+                                    listOfNotNull(intent.component?.packageName ?: intent.getPackage() ?: context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName)
                                 }
                                 val userId = receiverUid?.let { android.os.UserHandle.getUserId(it) }
                                     ?: android.os.UserHandle.getUserId(callerUid)
