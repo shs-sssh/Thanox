@@ -153,7 +153,14 @@ private val homeFeatureGroups = listOf(
             FeatureEntry.WAKE_LOCK
         )
     ),
-    HomeFeatureGroup("扩展功能", listOf(FeatureEntry.SHORTCUTS))
+    HomeFeatureGroup(
+        "扩展功能",
+        listOf(
+            FeatureEntry.SHORTCUTS,
+            FeatureEntry.APP_VISIBILITY,
+            FeatureEntry.ALL_APPS
+        )
+    )
 )
 
 @Composable
@@ -518,6 +525,10 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
     var showGlobalSettings by remember { mutableStateOf(false) }
     var selectedApp by remember { mutableStateOf<HomeApp?>(null) }
     var selectedForBatch by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    BackHandler(enabled = selectedApp != null || showGlobalSettings) {
+        if (selectedApp != null) selectedApp = null else showGlobalSettings = false
+    }
 
     fun persist(next: ThanoxFeatureConfig) {
         runCatching {
