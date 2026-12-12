@@ -1772,7 +1772,8 @@ private fun PrivacySettingsScreen(
     var compareAppKey by remember { mutableStateOf("") }
 
     val fields = listOf(
-        "device_id" to "设备序列号/设备标识",
+        "serial" to "设备序列号",
+        "device_id" to "Telephony Device ID",
         "android_id" to "Android ID",
         "line1_number" to "本机号码",
         "sim_serial" to "SIM 卡序列号",
