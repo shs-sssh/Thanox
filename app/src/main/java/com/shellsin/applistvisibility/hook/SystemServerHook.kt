@@ -435,14 +435,23 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .intercept { chain ->
                         val args = chain.args
                         val intent = args.firstOrNull { it is Intent } as? Intent
-                        val component = intent?.component
-                        val target = component?.packageName ?: intent?.getPackage()
+                        val userIdIndex = method.parameterTypes.indices.lastOrNull {
+                            method.parameterTypes[it] == Int::class.javaPrimitiveType
+                        }
+                        val userId = userIdIndex?.let { args.getOrNull(it) as? Int }
+                        val foregroundIndex = method.parameterTypes.indices.firstOrNull {
+                            method.parameterTypes[it] == Boolean::class.javaPrimitiveType
+                        }
+                        val foregroundRequired = foregroundIndex?.let { args.getOrNull(it) as? Boolean } ?: false
+                        val target = intent?.component?.packageName ?: intent?.getPackage()
+                            ?: if (userId == 0 && intent != null) {
+                                runCatching { context.packageManager.resolveService(intent, 0)?.serviceInfo?.packageName }
+                                    .getOrNull()
+                            } else null
                         val cfg = currentFeatureConfig(context)
-                        val userId = args.filterIsInstance<Int>().lastOrNull() ?: 0
-                        val foregroundRequired = args.filterIsInstance<Boolean>().any { it }
-                        val key = if (target.isNullOrBlank()) "" else "$userId:$target"
+                        val key = if (target.isNullOrBlank() || userId == null) "" else "$userId:$target"
                         if (cfg.standbyBlockServiceRestart && !foregroundRequired &&
-                            key in standbyBlockedPackages
+                            key.isNotBlank() && key in standbyBlockedPackages
                         ) {
                             log(Log.INFO, "Blocked background service restart: $key")
                             null
