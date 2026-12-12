@@ -628,8 +628,9 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
     }
 
     val visibleApps = apps.filter { app ->
-        val hasObservedWakeLock = entry != FeatureEntry.WAKE_LOCK ||
-            wakeLockObservations.any { it.packageName == app.packageName && it.userId == app.uid / 100_000 }
+        // Keep every installed app visible: an empty observation list must not hide
+        // the only place where users can inspect diagnostics or add a manual lock rule.
+        val hasObservedWakeLock = true
         val matchesType = when (appFilter) {
             AppListFilter.THIRD_PARTY -> !app.system
             AppListFilter.SYSTEM -> app.system
