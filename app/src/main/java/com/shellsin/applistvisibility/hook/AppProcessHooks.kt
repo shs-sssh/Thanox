@@ -159,6 +159,24 @@ internal class AppProcessHooks(
         }.onFailure { log(Log.WARN, "Unable to hook sensor method ${method.name}: $it") }
     }
 
+    private fun resolveTelephonySlot(telephony: Any, args: Array<Any?>): Int {
+        val explicitSlot = args.firstOrNull() as? Int
+        if (explicitSlot != null) return explicitSlot
+        return runCatching {
+            val subId = telephony.javaClass.getMethod("getSubscriptionId").invoke(telephony) as? Int
+                ?: return@runCatching 0
+            val subscriptionManager = Class.forName("android.telephony.SubscriptionManager")
+            val slotMethod = subscriptionManager.methods.firstOrNull {
+                it.name == "getSlotIndex" && it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == Int::class.javaPrimitiveType
+            } ?: subscriptionManager.methods.firstOrNull {
+                it.name == "getPhoneId" && it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == Int::class.javaPrimitiveType
+            } ?: return@runCatching 0
+            (slotMethod.invoke(null, subId) as? Int) ?: 0
+        }.getOrDefault(0)
+    }
+
     private fun installIdentityHooks(loader: ClassLoader) {
         runCatching {
             val secure = loader.loadClass("android.provider.Settings\$Secure")
@@ -200,7 +218,7 @@ internal class AppProcessHooks(
                         .intercept { chain ->
                             val original = chain.proceed() as? String
                             val base = fields.getValue(method.name)
-                            val slot = (chain.args.firstOrNull() as? Int) ?: 0
+                            val slot = resolveTelephonySlot(chain.thisObject, chain.args)
                             val key = when (base) {
                                 "imei" -> "imei_${slot.coerceIn(0, 2)}"
                                 "meid" -> "meid_${slot.coerceIn(0, 2)}"
