@@ -108,6 +108,7 @@ class FeaturePolicyEngineTest {
         val config = ThanoxFeatureConfig(taskCleanupEnabled = true, taskCleanupPackages = setOf(app.key))
         assertTrue(FeaturePolicyEngine.shouldRunTaskRemovalCleanup(config, FeaturePolicyEngine.CleanupContext(app)))
         assertFalse(FeaturePolicyEngine.shouldRunTaskRemovalCleanup(config, FeaturePolicyEngine.CleanupContext(app, hasVpn = true)))
+        assertFalse(FeaturePolicyEngine.shouldRunTaskRemovalCleanup(config, FeaturePolicyEngine.CleanupContext(app, hasRecentTask = true)))
     }
 
     @Test fun smartStandbyOnlyRunsOnBackgroundTransition() {
