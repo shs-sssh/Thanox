@@ -83,6 +83,10 @@ class PrebuiltFeatureLauncher(
                     AioAppListActivity.start(context, featureId)
                 }
 
+                PrebuiltFeatureIds.ID_APP_LIST_VISIBILITY -> {
+                    now.fortuitous.thanos.privacy.AppListVisibilityActivity.start(context)
+                }
+
                 PrebuiltFeatureIds.ID_APP_LOCK -> {
                     AppLockListActivity.start(context)
                 }
