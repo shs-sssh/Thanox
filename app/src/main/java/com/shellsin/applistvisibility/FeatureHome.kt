@@ -1006,6 +1006,7 @@ private fun FeatureGlobalSettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     SkipOption("跳过有通知的应用", config.skipNotifications) { save(config.copy(skipNotifications = it)) }
                     SkipOption("跳过最近任务中的应用", config.skipRecentTasks) { save(config.copy(skipRecentTasks = it)) }
+                    SkipOption("跳过 VPN 应用", config.skipVpn) { save(config.copy(skipVpn = it)) }
                 }
                 FeatureEntry.TASK_CLEANUP -> {
                     SkipOption("跳过有通知的应用", config.taskSkipNotifications) { save(config.copy(taskSkipNotifications = it)) }
