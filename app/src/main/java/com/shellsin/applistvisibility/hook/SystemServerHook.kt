@@ -1034,7 +1034,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 log(Log.WARN, "Skip cleanup pass: recent-task state unavailable")
                 return@runCatching
             }
-            val audioUids = activePlaybackUids(context)
+            val audioUids = activeAudioFocusUids(context)
             if (cfg.skipAudioFocus && audioUids == null) {
                 log(Log.WARN, "Skip cleanup pass: active-audio state unavailable")
                 return@runCatching
