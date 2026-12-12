@@ -992,25 +992,19 @@ private fun PermissionOperationsScreen(
         val result = withContext(Dispatchers.IO) {
             runCatching {
                 val byCode = linkedMapOf<Int, Pair<AppOpItem, MutableList<HomeApp>>>()
-                @Suppress("DEPRECATION")
-                context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-                    .forEach { info ->
-                        val app = HomeApp(
-                            info.packageName,
-                            runCatching { info.loadLabel(context.packageManager).toString() }
-                                .getOrDefault(info.packageName),
-                            (info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0,
-                            info.uid
-                        )
-                        declaredAppOps(context, info.packageName).forEach { operation ->
-                            byCode.getOrPut(operation.code) { operation to mutableListOf() }
-                                .second.add(app)
-                        }
+                val sourceApps = ConfigStore.installedApps(context).map {
+                    HomeApp(it.packageName, it.label, it.system, it.uid)
+                }.ifEmpty { loadHomeApps(context) }
+                sourceApps.forEach { app ->
+                    declaredAppOps(context, app.packageName, app.uid).forEach { operation ->
+                        byCode.getOrPut(operation.code) { operation to mutableListOf() }
+                            .second.add(app)
                     }
+                }
                 byCode.values.map { (operation, appList) ->
                     PermissionOperationGroup(
                         operation,
-                        appList.distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
+                        appList.distinctBy { it.key }.sortedWith(compareBy({ it.userId }, { it.label.lowercase() }))
                     )
                 }.sortedBy { it.operation.name }
             }
@@ -1104,7 +1098,7 @@ private fun PermissionOperationsScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                 )
                 val allVisibleSelected = visibleAppsForOperation.isNotEmpty() &&
-                    visibleAppsForOperation.all { it.packageName in selectedForPermission }
+                    visibleAppsForOperation.all { it.key in selectedForPermission }
 
                 OutlinedTextField(
                     value = appSearch,
@@ -1121,7 +1115,7 @@ private fun PermissionOperationsScreen(
                         checked = allVisibleSelected,
                         enabled = visibleAppsForOperation.isNotEmpty(),
                         onCheckedChange = { checked ->
-                            val visiblePackages = visibleAppsForOperation.map { it.packageName }.toSet()
+                            val visiblePackages = visibleAppsForOperation.map { it.key }.toSet()
                             selectedForPermission = if (checked) selectedForPermission + visiblePackages
                                 else selectedForPermission - visiblePackages
                         }
@@ -1161,12 +1155,12 @@ private fun PermissionOperationsScreen(
                 }
                 LazyColumn(Modifier.weight(1f)) {
                     items(visibleAppsForOperation, key = { it.key }) { app ->
-                        val configured = config.appOps[app.packageName]
+                        val configured = config.appOps[app.key]
                             ?.firstOrNull { it.op == op.code }?.mode
                         val currentMode = configured ?: runCatching {
                             appOpsManager?.checkOpNoThrow(op.name, app.uid, app.packageName) ?: 3
                         }.getOrDefault(3)
-                        val requestedPermissions = remember(app.packageName) {
+                        val requestedPermissions = remember(app.key) {
                             runCatching {
                                 @Suppress("DEPRECATION")
                                 context.packageManager.getPackageInfo(
@@ -1198,16 +1192,17 @@ private fun PermissionOperationsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(
-                                checked = app.packageName in selectedForPermission,
+                                checked = app.key in selectedForPermission,
                                 onCheckedChange = { checked ->
-                                    selectedForPermission = if (checked) selectedForPermission + app.packageName
-                                        else selectedForPermission - app.packageName
+                                    selectedForPermission = if (checked) selectedForPermission + app.key
+                                        else selectedForPermission - app.key
                                 }
                             )
                             Column(Modifier.weight(1f)) {
                                 Text(app.label, style = MaterialTheme.typography.bodyLarge)
                                 Text(app.packageName, style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("用户空间：${app.userId}", style = MaterialTheme.typography.labelSmall)
                             }
                             androidx.compose.foundation.layout.Box {
                                 TextButton(onClick = { expanded = true }) {
@@ -1381,11 +1376,26 @@ private fun localizedAppOpName(item: AppOpItem): String {
         .lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
-private fun declaredAppOps(context: android.content.Context, packageName: String): List<AppOpItem> {
+private fun declaredAppOps(
+    context: android.content.Context,
+    packageName: String,
+    uid: Int = android.os.Process.myUid()
+): List<AppOpItem> {
     return runCatching {
         @Suppress("DEPRECATION")
-        val permissions = context.packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
-            .requestedPermissions.orEmpty()
+        val packageInfo = if (uid / 100_000 == android.os.Process.myUid() / 100_000) {
+            context.packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+        } else {
+            val method = context.packageManager.javaClass.methods.firstOrNull {
+                it.name == "getPackageInfoAsUser" && it.parameterTypes.size == 3 &&
+                    it.parameterTypes[0] == String::class.java &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    it.parameterTypes[2] == Int::class.javaPrimitiveType
+            } ?: error("PackageManager.getPackageInfoAsUser unavailable")
+            method.invoke(context.packageManager, packageName, PackageManager.GET_PERMISSIONS, uid / 100_000)
+                as android.content.pm.PackageInfo
+        }
+        val permissions = packageInfo.requestedPermissions.orEmpty()
         val permissionToOp = AppOpsManager::class.java.getMethod("permissionToOp", String::class.java)
         val strOpToOp = AppOpsManager::class.java.getDeclaredMethod("strOpToOp", String::class.java)
             .apply { isAccessible = true }
@@ -1434,7 +1444,7 @@ private fun AppFeatureDetailScreen(
     var scopeMessage by remember(app.key) { mutableStateOf("") }
 
     LaunchedEffect(app.key, entry) {
-        if (entry == FeatureEntry.PERMISSIONS) appOps = declaredAppOps(context, app.packageName)
+        if (entry == FeatureEntry.PERMISSIONS) appOps = declaredAppOps(context, app.packageName, app.uid)
     }
 
     fun update(next: ThanoxFeatureConfig) {
