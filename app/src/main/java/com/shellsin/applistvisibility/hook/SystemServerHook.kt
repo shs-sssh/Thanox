@@ -924,7 +924,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             if (wakeLockSnapshotPending) return
             wakeLockSnapshotPending = true
         }
-        cleanupHandler.postDelayed({
+        featureWorkerHandler.postDelayed({
             val snapshot = synchronized(wakeLockStateLock) {
                 wakeLockSnapshotPending = false
                 wakeLockObservations.values.sortedByDescending { it.lastSeenAt }
