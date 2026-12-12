@@ -43,6 +43,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val wakeLockStateLock = Any()
     private val wakeLockObservations = LinkedHashMap<String, WakeLockObservation>()
     private val wakeLockTokens = java.util.IdentityHashMap<IBinder, String>()
+    private val wakeLockHistorySeeded = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var wakeLockSnapshotPending = false
     private val lastLoggedCaller = AtomicReference<String?>(null)
     @Volatile private var installed = false
@@ -780,6 +781,9 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .setPriority(XposedInterface.PRIORITY_HIGHEST)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
+                        if (wakeLockHistorySeeded.compareAndSet(false, true)) {
+                            seedExistingWakeLocks(context, chain.thisObject)
+                        }
                         val args = chain.args
                         val token = args.firstOrNull() as? IBinder
                         val modern = args.getOrNull(2) is Int && args.getOrNull(3) is String &&
@@ -841,6 +845,39 @@ internal class SystemServerHook(private val module: XposedModule) {
                     }
             )
         }.onFailure { log(Log.WARN, "Wake-lock hooks unavailable: $it"); throw it }
+    }
+
+    private fun seedExistingWakeLocks(context: Context, service: Any?) {
+        runCatching {
+            if (service == null) return@runCatching
+            val listField = generateSequence(service.javaClass as Class<*>?) { it.superclass }
+                .mapNotNull { type -> runCatching { type.getDeclaredField("mWakeLocks") }.getOrNull() }
+                .firstOrNull() ?: error("PowerManagerService.mWakeLocks not found")
+            listField.isAccessible = true
+            val locks = listField.get(service) as? Iterable<*> ?: error("mWakeLocks is not iterable")
+            var count = 0
+            locks.forEach { wakeLock ->
+                if (wakeLock == null) return@forEach
+                fun field(name: String): Any? = generateSequence(wakeLock.javaClass as Class<*>?) { it.superclass }
+                    .mapNotNull { type -> runCatching { type.getDeclaredField(name) }.getOrNull() }
+                    .firstOrNull()?.let { it.isAccessible = true; it.get(wakeLock) }
+                val token = field("mLock") as? IBinder
+                val tag = field("mTag") as? String
+                val packageName = field("mPackageName") as? String
+                val flags = field("mFlags") as? Int
+                val uid = field("mOwnerUid") as? Int
+                if (token != null && !tag.isNullOrBlank() && !packageName.isNullOrBlank() &&
+                    flags != null && uid != null
+                ) {
+                    recordWakeLockObservation(
+                        context, tag, flags, packageName, userIdFromUid(uid), token,
+                        blocked = false, acquired = true
+                    )
+                    count++
+                }
+            }
+            log(Log.INFO, "Seeded $count existing wake locks from PowerManagerService")
+        }.onFailure { log(Log.WARN, "Unable to seed existing wake locks: $it") }
     }
 
     private fun isWakeLockRegistered(service: Any?, token: IBinder): Boolean = runCatching {
