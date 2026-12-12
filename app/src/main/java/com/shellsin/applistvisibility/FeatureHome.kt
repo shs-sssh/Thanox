@@ -1300,9 +1300,15 @@ private fun FeatureGlobalSettingsScreen(
             Text(entry.summary, style = MaterialTheme.typography.bodySmall)
             when (entry) {
                 FeatureEntry.BACKGROUND_START -> {
-                    Text("无需手动添加规则。系统已预置后台启动拦截逻辑，在应用列表中关闭对应应用的允许开关即可生效；重新打开则恢复允许。")
+                    SkipOption("启用后台启动拦截", config.backgroundStartEnabled) {
+                        save(config.copy(backgroundStartEnabled = it))
+                    }
+                    Text("无需手动添加规则。启用后，默认拦截应用从后台启动；在应用列表中可单独允许或拦截。")
                 }
                 FeatureEntry.BACKGROUND_RUNNING -> {
+                    SkipOption("启用息屏后台清理", config.backgroundRunningEnabled) {
+                        save(config.copy(backgroundRunningEnabled = it))
+                    }
                     Text("息屏后延迟：${config.backgroundRunningDelayMs / 1000} 秒")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(10_000L to "10 秒", 30_000L to "30 秒", 60_000L to "60 秒").forEach { (ms, title) ->
@@ -1316,11 +1322,17 @@ private fun FeatureGlobalSettingsScreen(
                     SkipOption("跳过 VPN 应用", config.skipVpn) { save(config.copy(skipVpn = it)) }
                 }
                 FeatureEntry.TASK_CLEANUP -> {
+                    SkipOption("启用任务移除清理", config.taskCleanupEnabled) {
+                        save(config.copy(taskCleanupEnabled = it))
+                    }
                     SkipOption("跳过有通知的应用", config.taskSkipNotifications) { save(config.copy(taskSkipNotifications = it)) }
                     SkipOption("跳过音频焦点持有应用", config.taskSkipAudioFocus) { save(config.copy(taskSkipAudioFocus = it)) }
                     SkipOption("跳过 VPN 应用", config.taskSkipVpn) { save(config.copy(taskSkipVpn = it)) }
                 }
                 FeatureEntry.SMART_STANDBY -> {
+                    SkipOption("启用乖巧模式", config.smartStandbyEnabled) {
+                        save(config.copy(smartStandbyEnabled = it))
+                    }
                     Text("由 system_server 统一处理，不需要为应用单独申请作用域。")
                     SkipOption("停止后台服务", config.standbyStopServices) { save(config.copy(standbyStopServices = it)) }
                     SkipOption("解绑应用发起的服务连接", config.standbyUnbindServices) { save(config.copy(standbyUnbindServices = it)) }
