@@ -77,7 +77,7 @@ object FeaturePolicyEngine {
         targetIsSystemOrCritical: Boolean = false
     ): Boolean {
         if (!config.backgroundStartEnabled || !isFromBackground || targetIsForeground ||
-            targetIsSystemOrCritical || target.uid % 100_000 < 10_000
+            targetIsSystemOrCritical
         ) return false
         if (target.key in config.backgroundStartAllowed || target.packageName in config.backgroundStartAllowed) return false
         if (target.key in config.backgroundStartBlocked || target.packageName in config.backgroundStartBlocked) return true
