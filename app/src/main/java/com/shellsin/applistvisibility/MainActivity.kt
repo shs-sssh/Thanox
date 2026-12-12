@@ -274,15 +274,28 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                                 onSelected = { appFilter = it }
 
                             )
+                            val visibleApps = apps.filter {
+                                (when (appFilter) {
+                                    AppListFilter.THIRD_PARTY -> !it.isSystem
+                                    AppListFilter.SYSTEM -> it.isSystem
+                                    AppListFilter.ALL -> true
+                                }) && (it.label.contains(search, true) || it.packageName.contains(search, true))
+                            }
                             Text("已选 ${template.appList.size} 个应用", style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = {
+                                    save(config.copy(templates = config.templates + (
+                                        editingName to template.copy(appList = template.appList + visibleApps.map { it.key })
+                                    )))
+                                }) { Text("全选当前筛选") }
+                                TextButton(onClick = {
+                                    save(config.copy(templates = config.templates + (
+                                        editingName to template.copy(appList = template.appList - visibleApps.map { it.key }.toSet())
+                                    )))
+                                }) { Text("清空当前筛选") }
+                            }
                             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                items(apps.filter {
-                                    (when (appFilter) {
-                                AppListFilter.THIRD_PARTY -> !it.isSystem
-                                AppListFilter.SYSTEM -> it.isSystem
-                                AppListFilter.ALL -> true
-                            }) && (it.label.contains(search, true) || it.packageName.contains(search, true))
-                                }, key = { it.key }) { app ->
+                                items(visibleApps, key = { it.key }) { app ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
