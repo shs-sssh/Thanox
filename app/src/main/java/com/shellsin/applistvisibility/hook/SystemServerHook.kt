@@ -61,6 +61,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         installTaskRemovalHook(loader, context)
         installWakeLockHook(loader, context)
         installAppOpsHook(loader, context)
+        installShortcutHooks(loader, context)
         installArchivedPackageHook(loader, context)
         installPlatformCompatHook(loader, context)
         registerConfigObserver(context)
@@ -376,6 +377,63 @@ internal class SystemServerHook(private val module: XposedModule) {
 
 
 
+
+
+    private fun installShortcutHooks(loader: ClassLoader, context: Context) {
+        runCatching {
+            val service = loader.loadClass("com.android.server.pm.ShortcutService")
+            val methods = service.declaredMethods.filter {
+                it.name == "getShortcuts" && it.parameterTypes.isNotEmpty() &&
+                    (List::class.java.isAssignableFrom(it.returnType) ||
+                        it.returnType.name == "android.content.pm.ParceledListSlice")
+            }
+            if (methods.isEmpty()) error("ShortcutService.getShortcuts not found")
+            methods.forEach { method ->
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        val cfg = currentFeatureConfig(context)
+                        if (!cfg.shortcutCleanerEnabled || result == null) {
+                            result
+                        } else {
+                            val strings = chain.args.filterIsInstance<String>()
+                            val targetPackage = strings.firstOrNull { it in cfg.shortcutPackages }
+                                ?: strings.getOrNull(1)
+                            if (targetPackage.isNullOrBlank() || targetPackage !in cfg.shortcutPackages) {
+                                result
+                            } else {
+                                val list = if (result is List<*>) result else runCatching {
+                                    result.javaClass.getMethod("getList").invoke(result) as? List<*>
+                                }.getOrNull()
+                                if (list == null) result else {
+                                    val filtered = list.filterNot { shortcut ->
+                                        if (shortcut == null) false else {
+                                            val dynamic = runCatching {
+                                                shortcut.javaClass.getMethod("isDynamic").invoke(shortcut) as Boolean
+                                            }.getOrDefault(false)
+                                            val label = runCatching {
+                                                shortcut.javaClass.getMethod("getShortLabel").invoke(shortcut) as? CharSequence
+                                            }.getOrNull()
+                                            dynamic && FeaturePolicyEngine.shouldRemoveDynamicShortcut(
+                                                cfg, targetPackage, label
+                                            )
+                                        }
+                                    }
+                                    if (filtered.size == list.size) result
+                                    else if (result is List<*>) filtered
+                                    else runCatching {
+                                        result.javaClass.getConstructor(List::class.java).newInstance(filtered)
+                                    }.getOrDefault(result)
+                                }
+                            }
+                        }
+                    }
+            }
+            log(Log.INFO, "Dynamic shortcut filtering hooks installed: ${methods.size}")
+        }.onFailure { log(Log.WARN, "Dynamic shortcut hooks unavailable: $it") }
+    }
 
     private fun installAppOpsHook(loader: ClassLoader, context: Context) {
         runCatching {
