@@ -4,6 +4,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +65,10 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     var templateName by remember { mutableStateOf("") }
     var selectedTemplate by remember { mutableStateOf<String?>(null) }
     var logs by remember { mutableStateOf(ConfigStore.readLogs(context)) }
+
+    BackHandler(enabled = selectedTemplate != null || selected != null) {
+        if (selected != null) selected = null else selectedTemplate = null
+    }
 
     fun save(next: VisibilityConfig) {
         runCatching {
