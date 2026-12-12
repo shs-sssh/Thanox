@@ -23,6 +23,7 @@ object ThanoxFeatureConfigStore {
         check(result?.getBoolean("ok") == true) {
             result?.getString("error") ?: "Feature configuration write failed"
         }
+        ThanoxRemoteConfig.publish(ThanoxFeatureConfigCodec.encode(config))
         context.contentResolver.notifyChange(uri, null)
     }
 }
