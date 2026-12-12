@@ -408,7 +408,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
             .addCategory(android.content.Intent.CATEGORY_HOME)
         val home = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName.orEmpty()
-        home.isNotBlank() && context.packageManager.getPackageUid(home, 0) == uid
+        home.isNotBlank() && packageUidForUser(context, home, userIdFromUid(uid)) == uid
     }.getOrDefault(false)
 
 
@@ -472,12 +472,12 @@ internal class SystemServerHook(private val module: XposedModule) {
                         val record = chain.thisObject
                         if (record != null && state == "RESUMED") {
                             val packageName = activityPackageName(record)
-                            val userId = readIntField(record, "mUserId") ?: 0
-                            if (!packageName.isNullOrBlank()) standbyBlockedPackages.remove("$userId:$packageName")
+                            val userId = readIntField(record, "mUserId")
+                            if (!packageName.isNullOrBlank() && userId != null) standbyBlockedPackages.remove("$userId:$packageName")
                         } else if (record != null && (state == "STOPPED" || state == "STOPPING")) {
                             val packageName = activityPackageName(record)
-                            val userId = readIntField(record, "mUserId") ?: 0
-                            if (!packageName.isNullOrBlank()) {
+                            val userId = readIntField(record, "mUserId")
+                            if (!packageName.isNullOrBlank() && userId != null) {
                                 cleanupHandler.postDelayed({
                                     runSmartStandby(context, packageName, userId, record)
                                 }, 1_000L)
@@ -512,6 +512,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             val activityManager = context.getSystemService(ActivityManager::class.java)
                 ?: error("ActivityManager unavailable")
             val uid = packageUidForUser(context, packageName, userId) ?: return
+            if (uid < 10_000 || packageName in systemApps) return
             val process = activityManager.runningAppProcesses.orEmpty().firstOrNull { it.uid == uid }
             if (cfg.standbyBypassVisibleWindows &&
                 process?.importance?.let { it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE } == true
@@ -780,7 +781,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 (task.javaClass.methods.firstOrNull { it.name == "getUserId" && it.parameterTypes.isEmpty() }
                     ?.invoke(task) as? Int)
                     ?: (task.javaClass.getDeclaredField("mUserId").apply { isAccessible = true }.get(task) as? Int)
-            }.getOrNull() ?: 0
+            }.getOrNull() ?: return
             val cfg = currentFeatureConfig(context)
             if (!cfg.taskCleanupEnabled ||
                 (pkg !in cfg.taskCleanupPackages && "$userId:$pkg" !in cfg.taskCleanupPackages)
