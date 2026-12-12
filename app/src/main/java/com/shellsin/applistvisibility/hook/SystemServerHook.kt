@@ -910,12 +910,18 @@ internal class SystemServerHook(private val module: XposedModule) {
     private fun installShortcutHooks(loader: ClassLoader, context: Context) {
         runCatching {
             val service = loader.loadClass("com.android.server.pm.ShortcutService")
-            val methods = service.declaredMethods.filter {
-                it.name == "getShortcuts" && it.parameterTypes.isNotEmpty() &&
-                    (List::class.java.isAssignableFrom(it.returnType) ||
-                        it.returnType.name == "android.content.pm.ParceledListSlice")
-            }
-            if (methods.isEmpty()) error("ShortcutService.getShortcuts not found")
+            val serviceTypes = listOfNotNull(
+                service,
+                runCatching { loader.loadClass("com.android.server.pm.ShortcutService\$LocalService") }.getOrNull()
+            ).distinct()
+            val methods = serviceTypes.flatMap { type ->
+                type.declaredMethods.filter {
+                    it.name == "getShortcuts" && it.parameterTypes.isNotEmpty() &&
+                        (List::class.java.isAssignableFrom(it.returnType) ||
+                            it.returnType.name == "android.content.pm.ParceledListSlice")
+                }
+            }.distinct()
+            if (methods.isEmpty()) error("ShortcutService/LocalService.getShortcuts not found")
             methods.forEach { method ->
                 method.isAccessible = true
                 module.hook(method)
@@ -926,17 +932,31 @@ internal class SystemServerHook(private val module: XposedModule) {
                         if (!cfg.shortcutCleanerEnabled || result == null) {
                             result
                         } else {
-                            val strings = chain.args.filterIsInstance<String>()
+                            val args = chain.args
+                            val strings = args.filterIsInstance<String>()
+                            val intIndices = method.parameterTypes.indices.filter {
+                                method.parameterTypes[it] == Int::class.javaPrimitiveType
+                            }
+                            val userIdIndex = when {
+                                intIndices.size >= 3 -> intIndices[intIndices.size - 3]
+                                else -> intIndices.lastOrNull()
+                            }
+                            val userId = userIdIndex?.let { args.getOrNull(it) as? Int } ?: 0
                             val targetPackage = when {
                                 method.parameterTypes.getOrNull(0) == String::class.java &&
                                     method.parameterTypes.getOrNull(1) == Int::class.javaPrimitiveType ->
-                                    chain.args.getOrNull(0) as? String
+                                    args.getOrNull(0) as? String
                                 method.parameterTypes.getOrNull(1) == String::class.java &&
                                     method.parameterTypes.getOrNull(3) == String::class.java ->
-                                    chain.args.getOrNull(3) as? String
-                                else -> strings.firstOrNull { it in cfg.shortcutPackages } ?: strings.getOrNull(1)
+                                    args.getOrNull(3) as? String
+                                else -> strings.firstOrNull { candidate ->
+                                    "$userId:$candidate" in cfg.shortcutPackages || candidate in cfg.shortcutPackages
+                                } ?: strings.getOrNull(1)
                             }
-                            if (targetPackage.isNullOrBlank() || targetPackage !in cfg.shortcutPackages) {
+                            val packageKey = targetPackage?.let { "$userId:$it" }
+                            if (targetPackage.isNullOrBlank() ||
+                                (packageKey !in cfg.shortcutPackages && targetPackage !in cfg.shortcutPackages)
+                            ) {
                                 result
                             } else {
                                 val list = if (result is List<*>) result else runCatching {
@@ -952,7 +972,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                                                 shortcut.javaClass.getMethod("getShortLabel").invoke(shortcut) as? CharSequence
                                             }.getOrNull()
                                             dynamic && FeaturePolicyEngine.shouldRemoveDynamicShortcut(
-                                                cfg, targetPackage, label
+                                                cfg, targetPackage, userId, label
                                             )
                                         }
                                     }
