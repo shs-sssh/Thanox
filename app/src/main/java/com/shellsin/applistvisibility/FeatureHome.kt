@@ -12,6 +12,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -116,18 +118,18 @@ private enum class AppSort(val title: String) {
     TYPE("应用类型")
 }
 
-internal enum class FeatureEntry(val icon: String, val title: String, val summary: String) {
-    BACKGROUND_START("🚀", "后台启动", "管理应用从后台发起活动、广播和服务启动"),
-    BACKGROUND_RUNNING("🌙", "后台运行", "设置息屏清理规则和后台保留名单"),
-    TASK_CLEANUP("🧹", "任务清理", "从最近任务移除应用后执行清理"),
-    PERMISSIONS("🔐", "权限管理", "按应用管理 AppOps 权限模式"),
-    SMART_STANDBY("🐾", "乖巧模式", "管理应用进入后台后的服务和待机规则"),
-    WAKE_LOCK("⏱", "唤醒拦截", "按应用、标签和标志位管理唤醒锁"),
-    SHORTCUTS("🧼", "净化快捷方式", "按标签规则清理应用动态快捷方式"),
-    SENSORS("📡", "关闭传感器", "按应用设置传感器拦截模式"),
-    PRIVACY("🕶", "隐匿", "按应用管理设备与 SIM 身份字段"),
-    APP_VISIBILITY("🙈", "隐藏应用列表", "管理其他应用能够看到的应用"),
-    ALL_APPS("📱", "查看全部应用", "查看已安装应用和应用信息")
+internal enum class FeatureEntry(val iconRes: Int, val title: String, val summary: String) {
+    BACKGROUND_START(R.drawable.ic_feature_bg_start, "后台启动", "管理应用从后台发起活动、广播和服务启动"),
+    BACKGROUND_RUNNING(R.drawable.ic_feature_bg_running, "后台运行", "设置息屏清理规则和后台保留名单"),
+    TASK_CLEANUP(R.drawable.ic_feature_task_cleanup, "任务清理", "从最近任务移除应用后执行清理"),
+    PERMISSIONS(R.drawable.ic_feature_permissions, "权限管理", "按应用管理 AppOps 权限模式"),
+    SMART_STANDBY(R.drawable.ic_feature_standby, "乖巧模式", "管理应用进入后台后的服务和待机规则"),
+    WAKE_LOCK(R.drawable.ic_feature_wakelock, "唤醒拦截", "按应用、标签和标志位管理唤醒锁"),
+    SHORTCUTS(R.drawable.ic_feature_shortcuts, "净化快捷方式", "按标签规则清理应用动态快捷方式"),
+    SENSORS(R.drawable.ic_feature_sensors, "关闭传感器", "按应用设置传感器拦截模式"),
+    PRIVACY(R.drawable.ic_feature_privacy, "隐匿", "按应用管理设备与 SIM 身份字段"),
+    APP_VISIBILITY(R.drawable.ic_feature_privacy, "隐藏应用列表", "管理其他应用能够看到的应用"),
+    ALL_APPS(R.drawable.ic_feature_apps, "查看全部应用", "查看已安装应用和应用信息")
 }
 
 private data class HomeFeatureGroup(val title: String, val entries: List<FeatureEntry>)
@@ -355,15 +357,11 @@ private fun HomeFeatureTile(entry: FeatureEntry, onClick: () -> Unit) {
                 .padding(horizontal = 11.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                modifier = Modifier.size(34.dp),
-                shape = CircleShape,
-                color = tint
-            ) {
-                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
-                    Text(entry.icon, style = MaterialTheme.typography.titleMedium)
-                }
-            }
+            Image(
+                painter = painterResource(entry.iconRes),
+                contentDescription = entry.title,
+                modifier = Modifier.size(38.dp)
+            )
             Spacer(Modifier.width(9.dp))
             Text(
                 entry.title,
@@ -423,38 +421,38 @@ private fun DrawerSettingsContent(onSelect: (FeatureEntry) -> Unit) {
         }
         HorizontalDivider()
         DrawerSection("常规")
-        DrawerPreference("📱", "查看全部应用", "应用列表、启动和应用信息") {
+        DrawerPreference(R.drawable.ic_feature_apps, "查看全部应用", "应用列表、启动和应用信息") {
             onSelect(FeatureEntry.ALL_APPS)
         }
-        DrawerPreference("🙈", "隐藏应用列表", "管理其他应用能够看到的应用") {
+        DrawerPreference(R.drawable.ic_feature_privacy, "隐藏应用列表", "管理其他应用能够看到的应用") {
             onSelect(FeatureEntry.APP_VISIBILITY)
         }
         DrawerSection("功能设置")
-        DrawerPreference("🚀", "后台启动", "后台启动规则与应用名单") {
+        DrawerPreference(R.drawable.ic_feature_bg_start, "后台启动", "后台启动规则与应用名单") {
             onSelect(FeatureEntry.BACKGROUND_START)
         }
-        DrawerPreference("🌙", "后台运行", "息屏策略和保留名单") {
+        DrawerPreference(R.drawable.ic_feature_bg_running, "后台运行", "息屏策略和保留名单") {
             onSelect(FeatureEntry.BACKGROUND_RUNNING)
         }
-        DrawerPreference("🧹", "任务清理", "最近任务移除后的处理规则") {
+        DrawerPreference(R.drawable.ic_feature_task_cleanup, "任务清理", "最近任务移除后的处理规则") {
             onSelect(FeatureEntry.TASK_CLEANUP)
         }
-        DrawerPreference("🔐", "权限管理", "应用 AppOps 权限模式") {
+        DrawerPreference(R.drawable.ic_feature_permissions, "权限管理", "应用 AppOps 权限模式") {
             onSelect(FeatureEntry.PERMISSIONS)
         }
-        DrawerPreference("🐾", "乖巧模式", "后台服务和待机控制") {
+        DrawerPreference(R.drawable.ic_feature_standby, "乖巧模式", "后台服务和待机控制") {
             onSelect(FeatureEntry.SMART_STANDBY)
         }
-        DrawerPreference("⏱", "唤醒拦截", "唤醒锁标签规则") {
+        DrawerPreference(R.drawable.ic_feature_wakelock, "唤醒拦截", "唤醒锁标签规则") {
             onSelect(FeatureEntry.WAKE_LOCK)
         }
-        DrawerPreference("🧼", "净化快捷方式", "快捷方式标签过滤规则") {
+        DrawerPreference(R.drawable.ic_feature_shortcuts, "净化快捷方式", "快捷方式标签过滤规则") {
             onSelect(FeatureEntry.SHORTCUTS)
         }
-        DrawerPreference("📡", "关闭传感器", "传感器拦截模式") {
+        DrawerPreference(R.drawable.ic_feature_sensors, "关闭传感器", "传感器拦截模式") {
             onSelect(FeatureEntry.SENSORS)
         }
-        DrawerPreference("🕶", "隐匿", "设备与 SIM 身份字段") {
+        DrawerPreference(R.drawable.ic_feature_privacy, "隐匿", "设备与 SIM 身份字段") {
             onSelect(FeatureEntry.PRIVACY)
         }
         DrawerSection("关于")
@@ -479,7 +477,7 @@ private fun DrawerSection(title: String) {
 
 @Composable
 private fun DrawerPreference(
-    icon: String,
+    icon: Int,
     title: String,
     summary: String,
     onClick: () -> Unit
@@ -490,8 +488,11 @@ private fun DrawerPreference(
             .padding(horizontal = 18.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(icon, style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.width(38.dp))
+        Image(
+            painter = painterResource(icon),
+            contentDescription = null,
+            modifier = Modifier.size(34.dp)
+        )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(summary, style = MaterialTheme.typography.bodySmall,
