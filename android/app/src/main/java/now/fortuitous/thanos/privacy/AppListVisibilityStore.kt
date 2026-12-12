@@ -67,7 +67,7 @@ internal object AppListVisibilityStore {
         val root = JSONObject(raw)
         val result = AppVisibilityConfig(
             detailLog = root.optBoolean("detailLog", false),
-            maxLogSize = root.optInt("maxLogSize", 512).coerceIn(64, 4096),
+            maxLogSize = normalizeMaxLogSize(root.optInt("maxLogSize", 512)),
             forceMountData = root.optBoolean("forceMountData", true)
         )
         val templates = root.optJSONObject("templates") ?: JSONObject()
@@ -97,7 +97,7 @@ internal object AppListVisibilityStore {
         val root = JSONObject()
             .put("configVersion", 1)
             .put("detailLog", config.detailLog)
-            .put("maxLogSize", config.maxLogSize.coerceIn(64, 4096))
+            .put("maxLogSize", normalizeMaxLogSize(config.maxLogSize))
             .put("forceMountData", config.forceMountData)
         val templates = JSONObject()
         config.templates.forEach { (name, item) ->
@@ -122,6 +122,12 @@ internal object AppListVisibilityStore {
         root.put("templates", templates)
         root.put("scope", scope)
         return root.toString()
+    }
+
+    private fun normalizeMaxLogSize(value: Int): Int = when {
+        value < 384 -> 256
+        value < 768 -> 512
+        else -> 1024
     }
 
     private fun JSONArray?.toStringSet(): MutableSet<String> {
