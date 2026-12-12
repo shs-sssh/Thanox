@@ -1336,11 +1336,19 @@ internal class SystemServerHook(private val module: XposedModule) {
     private fun seedExistingWakeLocks(context: Context, service: Any?): Boolean {
         return runCatching {
             if (service == null) return@runCatching false
+            val serviceLockField = generateSequence(service.javaClass as Class<*>?) { it.superclass }
+                .mapNotNull { type -> runCatching { type.getDeclaredField("mLock") }.getOrNull() }
+                .firstOrNull() ?: error("PowerManagerService.mLock not found")
+            serviceLockField.isAccessible = true
+            val serviceLock = serviceLockField.get(service) ?: error("PowerManagerService.mLock is null")
             val listField = generateSequence(service.javaClass as Class<*>?) { it.superclass }
                 .mapNotNull { type -> runCatching { type.getDeclaredField("mWakeLocks") }.getOrNull() }
                 .firstOrNull() ?: error("PowerManagerService.mWakeLocks not found")
             listField.isAccessible = true
-            val locks = listField.get(service) as? Iterable<*> ?: error("mWakeLocks is not iterable")
+            val locks = synchronized(serviceLock) {
+                (listField.get(service) as? Iterable<*>)?.toList()
+                    ?: error("mWakeLocks is not iterable")
+            }
             var count = 0
             locks.forEach { wakeLock ->
                 if (wakeLock == null) return@forEach
