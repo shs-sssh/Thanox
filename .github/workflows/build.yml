@@ -1,19 +1,19 @@
-name: Build App List Visibility
+name: Build Thanox Lite
 
 on:
   push:
     branches:
-      - standalone/app-list-visibility
+      - standalone/thanox-lite
   pull_request:
     branches:
-      - standalone/app-list-visibility
+      - standalone/thanox-lite
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: standalone-app-list-visibility-${{ github.ref }}
+  group: standalone-thanox-lite-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,7 +44,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-list-visibility-debug-${{ github.sha }}
+          name: thanox-lite-debug-${{ github.sha }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
