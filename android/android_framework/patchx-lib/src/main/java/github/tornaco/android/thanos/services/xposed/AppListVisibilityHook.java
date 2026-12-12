@@ -131,36 +131,11 @@ final class AppListVisibilityHook {
 
         ClassLoader loader = Thread.currentThread().getContextClassLoader();
         if (loader == null) loader = ClassLoader.getSystemClassLoader();
-        Method shouldFilter = findShouldFilterMethod(loader);
-        XposedRuntime.current().hookBefore(
-                shouldFilter,
-                ExceptionModeCompat.PROTECTIVE,
-                param -> {
-                    try {
-                        int callingUid = (Integer) param.args[1];
-                        if (callingUid == SYSTEM_UID) return;
-                        String[] callers = getPackagesForUid(param.args[0], callingUid);
-                        if (callers == null || callers.length == 0) return;
-                        String target = getPackageName(param.args[3]);
-                        if (target == null) return;
-
-                        RuleConfig config = CONFIG.get();
-                        for (String caller : callers) {
-                            if (shouldHide(config, caller, target)) {
-                                param.setResult(Boolean.TRUE);
-                                onFiltered(caller, target);
-                                return;
-                            }
-                        }
-                    } catch (Throwable error) {
-                        XposedRuntime.current().log(TAG + " shouldFilterApplication error: " + error);
-                    }
-                }
-        );
-
-        installArchivedPackageHook(loader, manager.getPkgManager());
+        PackageManager packageManager = manager.getPkgManager();
+        installPackageVisibilityHook(loader, packageManager);
+        installArchivedPackageHook(loader, packageManager);
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            installPlatformCompatHook(loader, manager.getPkgManager());
+            installPlatformCompatHook(loader, packageManager);
         }
         installed = true;
         try {
@@ -206,6 +181,82 @@ final class AppListVisibilityHook {
             XposedRuntime.current().log(TAG + " unable to read system apps: " + error);
         }
         systemApps = result;
+    }
+
+    private static void installPackageVisibilityHook(ClassLoader loader, PackageManager packageManager) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            Method shouldFilter = findShouldFilterMethod(loader);
+            XposedRuntime.current().hookBefore(
+                    shouldFilter,
+                    ExceptionModeCompat.PROTECTIVE,
+                    param -> {
+                        try {
+                            int callingUid = (Integer) param.args[1];
+                            if (callingUid == SYSTEM_UID) return;
+                            String[] callers = getPackagesForUid(param.args[0], callingUid);
+                            if (callers == null || callers.length == 0) return;
+                            String target = getPackageName(param.args[3]);
+                            applyVisibilityRules(param, callers, target);
+                        } catch (Throwable error) {
+                            XposedRuntime.current().log(TAG + " shouldFilterApplication error: " + error);
+                        }
+                    }
+            );
+            return;
+        }
+
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            Class<?> appsFilter = loader.loadClass("com.android.server.pm.AppsFilter");
+            Method shouldFilter = null;
+            for (Method method : appsFilter.getDeclaredMethods()) {
+                if ("shouldFilterApplication".equals(method.getName())
+                        && method.getParameterTypes().length == 3
+                        && method.getReturnType() == boolean.class) {
+                    method.setAccessible(true);
+                    shouldFilter = method;
+                    break;
+                }
+            }
+            if (shouldFilter == null) throw new NoSuchMethodException("AppsFilter.shouldFilterApplication(uid, caller, target)");
+            Method targetMethod = shouldFilter;
+            XposedRuntime.current().hookBefore(
+                    targetMethod,
+                    ExceptionModeCompat.PROTECTIVE,
+                    param -> {
+                        try {
+                            int callingUid = (Integer) param.args[0];
+                            if (callingUid == SYSTEM_UID) return;
+                            long identity = Binder.clearCallingIdentity();
+                            String[] callers;
+                            try {
+                                callers = packageManager.getPackagesForUid(callingUid);
+                            } finally {
+                                Binder.restoreCallingIdentity(identity);
+                            }
+                            if (callers == null || callers.length == 0) return;
+                            String target = getPackageName(param.args[2]);
+                            applyVisibilityRules(param, callers, target);
+                        } catch (Throwable error) {
+                            XposedRuntime.current().log(TAG + " AppsFilter.shouldFilterApplication error: " + error);
+                        }
+                    }
+            );
+            return;
+        }
+
+        throw new UnsupportedOperationException("App list visibility filtering requires Android 11 or later");
+    }
+
+    private static void applyVisibilityRules(ThanoxHookParam param, String[] callers, String target) {
+        if (target == null) return;
+        RuleConfig config = CONFIG.get();
+        for (String caller : callers) {
+            if (shouldHide(config, caller, target)) {
+                param.setResult(Boolean.TRUE);
+                onFiltered(caller, target);
+                return;
+            }
+        }
     }
 
     private static Method findShouldFilterMethod(ClassLoader loader) throws Exception {
