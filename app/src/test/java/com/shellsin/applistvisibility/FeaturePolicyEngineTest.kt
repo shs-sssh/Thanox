@@ -272,6 +272,17 @@ class FeaturePolicyEngineTest {
         assertNull(FeaturePolicyEngine.appOpMode(config, app, 27))
     }
 
+    @Test fun sensorBlockingIsUserScopedAndRequiresGlobalEnable() {
+        val userTenApp = PackageUser("example.app", 10)
+        val config = ThanoxFeatureConfig(
+            sensorBlockEnabled = true,
+            sensorBlockedPackages = setOf(userTenApp.key)
+        )
+        assertTrue(FeaturePolicyEngine.shouldBlockSensors(config, userTenApp))
+        assertFalse(FeaturePolicyEngine.shouldBlockSensors(config, app))
+        assertFalse(FeaturePolicyEngine.shouldBlockSensors(config.copy(sensorBlockEnabled = false), userTenApp))
+    }
+
     @Test fun shortcutCodecLoadsOriginalThanoxDefaultRulesWhenNoConfigExists() {
         val config = ThanoxFeatureConfigCodec.decode("{}")
         assertTrue("卸载" in config.shortcutCommonRegexes)
@@ -292,7 +303,9 @@ class FeaturePolicyEngineTest {
             identityProfiles = listOf(
                 IdentityProfile("id", "Profile", mapOf("android_id" to "value"), createAt = 1234L, showN = true)
             ),
-            identityProfileByPackage = mapOf(app.key to "id")
+            identityProfileByPackage = mapOf(app.key to "id"),
+            sensorBlockEnabled = true,
+            sensorBlockedPackages = setOf(app.key)
         )
         val decoded = ThanoxFeatureConfigCodec.decode(ThanoxFeatureConfigCodec.encode(original))
         assertTrue(decoded.backgroundStartEnabled)
@@ -304,5 +317,7 @@ class FeaturePolicyEngineTest {
         assertEquals(original.wakeLockRules, decoded.wakeLockRules)
         assertEquals(original.identityProfiles, decoded.identityProfiles)
         assertEquals(original.identityProfileByPackage, decoded.identityProfileByPackage)
+        assertEquals(original.sensorBlockEnabled, decoded.sensorBlockEnabled)
+        assertEquals(original.sensorBlockedPackages, decoded.sensorBlockedPackages)
     }
 }
