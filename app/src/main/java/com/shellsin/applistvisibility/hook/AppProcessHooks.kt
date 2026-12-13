@@ -18,6 +18,7 @@ import android.telephony.TelephonyManager
 import android.util.Log
 import com.shellsin.applistvisibility.FeaturePolicyEngine
 import com.shellsin.applistvisibility.ThanoxFeatureConfig
+import com.shellsin.applistvisibility.ThanoxFeatureConfigCodec
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import io.github.libxposed.api.XposedModule
 import java.util.Collections
@@ -36,6 +37,24 @@ internal class AppProcessHooks(
     private val serviceBindings = Collections.synchronizedMap(IdentityHashMap<ServiceConnection, Context>())
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var pendingUnbind: Runnable? = null
+    @Volatile private var cachedConfig: ThanoxFeatureConfig = config
+    @Volatile private var lastConfigRefresh = 0L
+
+    private fun currentConfig(): ThanoxFeatureConfig {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastConfigRefresh >= 2_000L) {
+            synchronized(this) {
+                if (now - lastConfigRefresh >= 2_000L) {
+                    lastConfigRefresh = now
+                    runCatching {
+                        val raw = module.getRemotePreferences("thanox").getString("feature_config", null)
+                        cachedConfig = ThanoxFeatureConfigCodec.decode(raw)
+                    }.onFailure { log(Log.WARN, "Unable to refresh app policy: $it") }
+                }
+            }
+        }
+        return cachedConfig
+    }
 
     fun install(loader: ClassLoader) {
         val userId = Process.myUid() / 100_000
@@ -54,7 +73,6 @@ internal class AppProcessHooks(
         runCatching {
             val sensorManager = loader.loadClass("android.hardware.SensorManager")
             val sensorListener = loader.loadClass("android.hardware.SensorEventListener")
-            val legacySensorListener = loader.loadClass("android.hardware.SensorListener")
             val triggerListener = loader.loadClass("android.hardware.TriggerEventListener")
             val managerMethods = generateSequence(sensorManager as Class<*>?) { it.superclass }
                 .flatMap { it.declaredMethods.asSequence() }
@@ -66,7 +84,7 @@ internal class AppProcessHooks(
                     when (method.name) {
                         "registerListener" ->
                             method.returnType == Boolean::class.javaPrimitiveType &&
-                                p.firstOrNull() in setOf(sensorListener, legacySensorListener)
+                                p.firstOrNull() == sensorListener
                         "requestTriggerSensor" ->
                             method.returnType == Boolean::class.javaPrimitiveType &&
                                 p.firstOrNull() == triggerListener
@@ -78,8 +96,11 @@ internal class AppProcessHooks(
                         else -> false
                     }
                 }.toList()
-            if (managerMethods.none { it.name == "registerListener" }) {
-                error("SensorManager.registerListener methods unavailable")
+            if (managerMethods.none { it.name == "registerListener" } ||
+                managerMethods.none { it.name == "getSensorList" } ||
+                managerMethods.none { it.name == "getDefaultSensor" }
+            ) {
+                error("Required public SensorManager APIs unavailable")
             }
             var hooked = 0
             managerMethods.forEach { method ->
@@ -87,11 +108,22 @@ internal class AppProcessHooks(
                 module.hook(method)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
+                        if (!FeaturePolicyEngine.shouldBlockSensors(
+                                currentConfig(), com.shellsin.applistvisibility.PackageUser(
+                                    packageName, Process.myUid() / 100_000
+                                )
+                            )
+                        ) {
+                            return@intercept chain.proceed()
+                        }
                         when (method.name) {
-                            "registerListener", "requestTriggerSensor" -> false
+                            "registerListener" -> {
+                                if (chain.args.none { it is android.hardware.Sensor }) chain.proceed() else false
+                            }
+                            "requestTriggerSensor" -> false
                             "getDefaultSensor" -> null
-                            "getSensorList", "getDynamicSensorList" -> emptyList<Any>()
-                            "getSensors" -> 0
+                            "getSensorList", "getDynamicSensorList" ->
+                                java.util.Collections.emptyList<Any>()
                             else -> chain.proceed()
                         }
                     }
@@ -108,7 +140,15 @@ internal class AppProcessHooks(
                 configure.isAccessible = true
                 module.hook(configure)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .intercept { 0 }
+                    .intercept { chain ->
+                        val rate = chain.args.getOrNull(1) as? Int
+                        if (rate == 0 || !FeaturePolicyEngine.shouldBlockSensors(
+                                currentConfig(), com.shellsin.applistvisibility.PackageUser(
+                                    packageName, Process.myUid() / 100_000
+                                )
+                            )
+                        ) chain.proceed() else 0
+                    }
                 hooked++
             }
             log(Log.INFO, "Sensor access blocked for $packageName; hooked $hooked SensorManager/direct-channel methods")
@@ -298,7 +338,7 @@ internal class AppProcessHooks(
     private fun identity(field: String, original: String?): String? {
         if (!original.isNullOrBlank()) recordIdentityOriginal(field, original)
         val value = FeaturePolicyEngine.identityValue(
-            config, packageName, Process.myUid() / 100_000, field, original
+            currentConfig(), packageName, Process.myUid() / 100_000, field, original
         )
         if (value != original && value != null) recordPrivacyUse(field)
         return value
