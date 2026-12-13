@@ -224,6 +224,32 @@ class ConfigProvider : ContentProvider() {
                     .commit()
                 putBoolean("ok", true)
             }
+            "getCleanupStatus" -> Bundle().apply {
+                putLong("requestId", prefs.getLong("last_cleanup_request_id", 0L))
+                putString("message", prefs.getString("last_cleanup_message", "").orEmpty())
+                putLong("time", prefs.getLong("last_cleanup_time", 0L))
+            }
+            "setCleanupStatus" -> Bundle().apply {
+                if (Binder.getCallingUid() != 1000) {
+                    putString("error", "system_server_only")
+                } else {
+                    val requestId = extras?.getLong("requestId", 0L) ?: 0L
+                    val message = extras?.getString("message").orEmpty()
+                    if (requestId <= 0L || message.isBlank()) {
+                        putString("error", "invalid_cleanup_status")
+                    } else {
+                        val previous = prefs.getLong("last_cleanup_request_id", 0L)
+                        if (requestId >= previous) {
+                            check(prefs.edit()
+                                .putLong("last_cleanup_request_id", requestId)
+                                .putString("last_cleanup_message", message)
+                                .putLong("last_cleanup_time", System.currentTimeMillis())
+                                .commit())
+                        }
+                        putBoolean("ok", true)
+                    }
+                }
+            }
             "getFilterCount" -> Bundle().apply {
                 putInt("count", prefs.getInt("filter_count", 0))
             }
