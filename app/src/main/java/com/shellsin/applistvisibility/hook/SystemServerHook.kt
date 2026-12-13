@@ -88,6 +88,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val installInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
     private val deferredInstallHookRegistered = java.util.concurrent.atomic.AtomicBoolean(false)
     private val installRetryScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val hookStatusHeartbeatScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val completedInstallers = ConcurrentHashMap.newKeySet<String>()
 
     fun start(loader: ClassLoader) {
@@ -187,7 +188,23 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
         reportHookStatus(context, healthy, statusMessage)
         log(if (healthy) Log.INFO else Log.ERROR, statusMessage)
+        if (healthy) scheduleHookStatusHeartbeat(context)
         if (!healthy) scheduleInstallRetry(loader)
+    }
+
+    private fun scheduleHookStatusHeartbeat(context: Context) {
+        if (!hookStatusHeartbeatScheduled.compareAndSet(false, true)) return
+        val heartbeat = object : Runnable {
+            override fun run() {
+                if (!installed) {
+                    hookStatusHeartbeatScheduled.set(false)
+                    return
+                }
+                reportHookStatus(context, true, "system_server Hook 安装检查完成")
+                featureWorkerHandler.postDelayed(this, 60_000L)
+            }
+        }
+        featureWorkerHandler.postDelayed(heartbeat, 60_000L)
     }
 
     private fun scheduleInstallRetry(loader: ClassLoader) {
