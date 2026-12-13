@@ -49,6 +49,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val featureConfig = AtomicReference(ThanoxFeatureConfig())
     private val filterCount = AtomicInteger(0)
     private val visibilityUidPackages = ConcurrentHashMap<Int, Array<String>>()
+    private val visibilityHookActive = ThreadLocal<Boolean>()
     private val visibilityHookedMethods = ConcurrentHashMap.newKeySet<String>()
     private val filterCountPublicationPending = java.util.concurrent.atomic.AtomicBoolean(false)
     private val backgroundServiceResolverHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -316,9 +317,9 @@ internal class SystemServerHook(private val module: XposedModule) {
     }
 
     private fun publishInstalledAppsSnapshot(context: Context) {
-        visibilityUidPackages.clear()
         runCatching {
             val userIds = resolveAllUserIds(context)
+            val packagesByUid = LinkedHashMap<Int, LinkedHashSet<String>>()
 
             val pm = context.packageManager
             val installedMethod = generateSequence(pm.javaClass as Class<*>?) { it.superclass }
@@ -339,6 +340,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         ?: error("No application list for user=$userId")
                     installed.filterIsInstance<ApplicationInfo>().forEach { info ->
                         val packageName = info.packageName ?: return@forEach
+                        packagesByUid.getOrPut(info.uid) { linkedSetOf() }.add(packageName)
                         val label = runCatching { info.loadLabel(pm).toString() }
                             .getOrDefault(packageName)
                         val system = info.flags and (
@@ -357,6 +359,10 @@ internal class SystemServerHook(private val module: XposedModule) {
                     failedUserIds += userId
                     log(Log.WARN, "Unable to enumerate installed apps for user=$userId: $it")
                 }
+            }
+            visibilityUidPackages.clear()
+            packagesByUid.forEach { (uid, packages) ->
+                visibilityUidPackages[uid] = packages.toTypedArray()
             }
             val extras = android.os.Bundle().apply {
                 putString("json", snapshot.toString())
@@ -586,38 +592,51 @@ internal class SystemServerHook(private val module: XposedModule) {
             .setPriority(XposedInterface.PRIORITY_HIGHEST)
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
-                try {
-                    val args = chain.args
-                    val uid = (if (modern) args[1] else args[0]) as? Int
-                    if (uid == null || uid == SYSTEM_UID) {
-                        chain.proceed()
-                    } else {
-                        val snapshot = if (modern) args[0] else null
-                        val target = packageNameOf(args[if (modern) 3 else 1])
-                        val callerUserId = if (modern) {
-                            (args.getOrNull(2) as? Int) ?: userIdFromUid(uid)
-                        } else userIdFromUid(uid)
-                        val targetUserId = (args.getOrNull(if (modern) 4 else 2) as? Int)
-                            ?: callerUserId
-                        val callers = packagesForUid(snapshot, uid, context).also { resolved ->
-                            if (resolved.isNotEmpty()) visibilityUidPackages[uid] = resolved
-                        }
-                        val cfg = currentConfig(context)
-                        val caller = callers.firstOrNull { name ->
-                            target != null && VisibilityConfigCodec.shouldHide(
-                                cfg, name, target, systemApps, callerUserId, targetUserId
-                            )
-                        }
-                        if (caller != null && target != null) {
-                            onFiltered(context, caller, target, cfg.detailLog)
-                            true
-                        } else {
-                            chain.proceed()
-                        }
-                    }
-                } catch (error: Throwable) {
-                    log(Log.ERROR, "Package visibility hook failed: $error")
+                if (visibilityHookActive.get() == true) {
                     chain.proceed()
+                } else {
+                    visibilityHookActive.set(true)
+                    try {
+                        // Keep the decision phase separate from proceed(): invoking
+                        // proceed() from a catch block can consume the same native
+                        // HookBridge invocation twice and crash system_server.
+                        val shouldHide = try {
+                            val args = chain.args
+                            val uid = (if (modern) args.getOrNull(1) else args.getOrNull(0)) as? Int
+                            if (uid == null || uid == SYSTEM_UID) {
+                                false
+                            } else {
+                                val snapshot = if (modern) args.getOrNull(0) else null
+                                val target = packageNameOf(args.getOrNull(if (modern) 3 else 1))
+                                val callerUserId = if (modern) {
+                                    (args.getOrNull(2) as? Int) ?: userIdFromUid(uid)
+                                } else userIdFromUid(uid)
+                                val targetUserId = (args.getOrNull(if (modern) 4 else 2) as? Int)
+                                    ?: callerUserId
+                                val callers = packagesForUid(snapshot, uid).also { resolved ->
+                                    if (resolved.isNotEmpty()) visibilityUidPackages[uid] = resolved
+                                }
+                                val cfg = currentConfig(context)
+                                val caller = callers.firstOrNull { name ->
+                                    target != null && VisibilityConfigCodec.shouldHide(
+                                        cfg, name, target, systemApps, callerUserId, targetUserId
+                                    )
+                                }
+                                if (caller != null && target != null) {
+                                    onFiltered(context, caller, target, cfg.detailLog)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        } catch (error: Throwable) {
+                            log(Log.ERROR, "Package visibility hook decision failed open: $error")
+                            false
+                        }
+                        if (shouldHide) true else chain.proceed()
+                    } finally {
+                        visibilityHookActive.remove()
+                    }
                 }
             }
 
@@ -648,14 +667,11 @@ internal class SystemServerHook(private val module: XposedModule) {
         return null
     }
 
-    private fun packagesForUid(snapshot: Any?, uid: Int, context: Context): Array<String> {
+    private fun packagesForUid(snapshot: Any?, uid: Int): Array<String> {
         if (snapshot != null) invokePackagesForUid(snapshot, uid)?.let { return it }
-        return runCatching {
-            val pm = context.packageManager
-            val method = pm.javaClass.getMethod("getPackagesForUid", Int::class.javaPrimitiveType)
-            @Suppress("UNCHECKED_CAST")
-            method.invoke(pm, uid) as? Array<String>
-        }.getOrNull() ?: emptyArray()
+        // Never fall back to PackageManager from AppsFilter.shouldFilterApplication:
+        // that query re-enters PackageManager and can recursively invoke this hook.
+        return visibilityUidPackages[uid] ?: emptyArray()
     }
 
     private fun invokePackagesForUid(snapshot: Any, uid: Int): Array<String>? {
@@ -1187,7 +1203,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private fun visibilityPackagesForUid(uid: Int, context: Context): Array<String> {
         if (uid == SYSTEM_UID || uid < 0) return emptyArray()
         return visibilityUidPackages.computeIfAbsent(uid) {
-            packagesForUid(null, uid, context)
+            packagesForUid(null, uid)
         }
     }
 
