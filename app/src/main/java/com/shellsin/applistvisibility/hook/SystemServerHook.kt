@@ -3091,8 +3091,16 @@ internal class SystemServerHook(private val module: XposedModule) {
                         }
 
                         val userId = userIdFromUid(uid)
+                        val packageRef = PackageUser(pkg, userId)
+                        // Do not observe every application's wake-lock traffic.
+                        // Only applications with an explicit wake-lock rule are
+                        // relevant to this feature; all others pass through.
+                        val hasPackageRules = cfg.wakeLockRules.containsKey(packageRef.key) ||
+                            cfg.wakeLockRules.containsKey(packageRef.packageName)
+                        if (!hasPackageRules) return@intercept chain.proceed()
+
                         val blocked = FeaturePolicyEngine.isWakeLockBlocked(
-                            cfg, PackageUser(pkg, userId), tag, flags
+                            cfg, packageRef, tag, flags
                         )
                         if (blocked) {
                             recordWakeLockObservation(context, tag, flags, pkg, userId, blocked = true)
