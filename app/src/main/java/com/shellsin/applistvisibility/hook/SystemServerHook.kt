@@ -632,13 +632,14 @@ internal class SystemServerHook(private val module: XposedModule) {
                                 false
                             } else {
                                 val snapshot = if (modern) args.getOrNull(0) else null
+                                // Android 17's third argument is callingSetting (PackageSetting
+                                // or SharedUserSetting), not a user id.
+                                val callingSetting = if (modern) args.getOrNull(2) else null
                                 val target = packageNameOf(args.getOrNull(targetIndex))
-                                val callerUserId = if (modern) {
-                                    (args.getOrNull(2) as? Int) ?: userIdFromUid(uid)
-                                } else userIdFromUid(uid)
+                                val callerUserId = userIdFromUid(uid)
                                 val targetUserId = (args.getOrNull(userIndex) as? Int)
                                     ?: callerUserId
-                                val callers = packagesForUid(snapshot, uid).also { resolved ->
+                                val callers = packagesForUid(snapshot, uid, callingSetting).also { resolved ->
                                     if (resolved.isNotEmpty()) visibilityUidPackages[uid] = resolved
                                 }
                                 val cfg = currentConfig(context)
@@ -710,12 +711,59 @@ internal class SystemServerHook(private val module: XposedModule) {
         return null
     }
 
-    private fun packagesForUid(snapshot: Any?, uid: Int): Array<String> {
+    private fun packagesForUid(
+        snapshot: Any?,
+        uid: Int,
+        callingSetting: Any? = null
+    ): Array<String> {
+        if (callingSetting != null) {
+            val settingPackages = packageNamesFromSetting(callingSetting)
+            if (settingPackages.isNotEmpty()) return settingPackages
+        }
         if (snapshot != null) invokePackagesForUid(snapshot, uid)
             ?.takeIf { it.isNotEmpty() }?.let { return it }
         // Never fall back to PackageManager from AppsFilter.shouldFilterApplication:
         // that query re-enters PackageManager and can recursively invoke this hook.
         return visibilityUidPackages[uid] ?: emptyArray()
+    }
+
+    private fun packageNamesFromSetting(setting: Any): Array<String> {
+        val names = linkedSetOf<String>()
+        packageNameOf(setting)?.takeIf { it.isNotBlank() }?.let(names::add)
+
+        fun collect(value: Any?) {
+            when (value) {
+                is String -> value.takeIf { it.contains('.') }?.let(names::add)
+                is Iterable<*> -> value.forEach { collect(it) }
+                is Array<*> -> value.forEach { collect(it) }
+                is Map<*, *> -> value.forEach { (key, item) ->
+                    collect(key)
+                    collect(item)
+                }
+                null -> Unit
+                else -> packageNameOf(value)?.takeIf { it.isNotBlank() }?.let(names::add)
+            }
+        }
+
+        for (type in generateSequence(setting.javaClass as Class<*>?) { it.superclass }) {
+            type.declaredMethods.filter {
+                it.parameterTypes.isEmpty() && it.name in setOf("getPackages", "getPackageStates")
+            }.forEach { method ->
+                runCatching {
+                    method.isAccessible = true
+                    collect(method.invoke(setting))
+                }
+            }
+            type.declaredFields.filter {
+                it.name in setOf("packages", "mPackages", "packageStates", "mPackageStates")
+            }.forEach { field ->
+                runCatching {
+                    field.isAccessible = true
+                    collect(field.get(setting))
+                }
+            }
+        }
+        return names.toTypedArray()
     }
 
     private fun invokePackagesForUid(snapshot: Any, uid: Int): Array<String>? {
