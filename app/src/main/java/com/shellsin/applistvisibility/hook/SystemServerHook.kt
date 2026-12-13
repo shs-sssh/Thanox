@@ -896,10 +896,10 @@ internal class SystemServerHook(private val module: XposedModule) {
             val settingPackages = packageNamesFromSetting(callingSetting)
             if (settingPackages.isNotEmpty()) return settingPackages
         }
-        // HMA resolves caller packages from the local IPackageManager service and
-        // caches them by UID. This is a dedicated PMS lookup, not a PackageManager
-        // public query, so it does not recurse through AppsFilter.
-        return visibilityUidPackages[uid] ?: getPackagesForUidLocal(uid)
+        // Do not call IPackageManager from AppsFilter.shouldFilterApplication:
+        // that can re-enter PackageManager and recursively invoke this hook.
+        // The local IPackageManager cache is used only by non-AppsFilter HMA hooks.
+        return visibilityUidPackages[uid] ?: emptyArray()
     }
 
     private fun packageNamesFromSetting(setting: Any): Array<String> {
