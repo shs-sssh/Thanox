@@ -747,6 +747,60 @@ internal class SystemServerHook(private val module: XposedModule) {
         } ?: error("ComputerEngine.getApplicationInfoInternal(String,long,int,int) unavailable")
         hookSinglePackageQuery(applicationInfo, "getApplicationInfoInternal", context, 0, 2, 3)
 
+        val installedApplicationMethods = methods.filter { method ->
+            val p = method.parameterTypes
+            method.name == "getInstalledApplications" &&
+                p.size >= 2 &&
+                p[0] == Long::class.javaPrimitiveType &&
+                p[1] == Int::class.javaPrimitiveType &&
+                (List::class.java.isAssignableFrom(method.returnType) ||
+                    method.returnType.name.contains("ParceledListSlice"))
+        }
+        installedApplicationMethods.forEach { method ->
+            val callingUidIndex = method.parameterTypes.indices.lastOrNull {
+                it != 1 && method.parameterTypes[it] == Int::class.javaPrimitiveType
+            }
+            hookPackageListQuery(
+                method,
+                "getInstalledApplications",
+                context,
+                targetUserArgIndex = 1,
+                callingUidArgIndex = callingUidIndex
+            )
+        }
+        if (installedApplicationMethods.isEmpty()) {
+            log(Log.WARN, "ComputerEngine.getInstalledApplications overloads unavailable")
+        }
+
+        val intentActivityMethods = methods.filter { method ->
+            val p = method.parameterTypes
+            method.name == "queryIntentActivitiesInternal" &&
+                p.size >= 4 &&
+                p[0] == Intent::class.java &&
+                p[1] == String::class.java &&
+                p[2] == Long::class.javaPrimitiveType &&
+                List::class.java.isAssignableFrom(method.returnType)
+        }
+        intentActivityMethods.forEach { method ->
+            val intIndices = method.parameterTypes.indices.filter {
+                method.parameterTypes[it] == Int::class.javaPrimitiveType
+            }
+            val targetUserIndex = intIndices.lastOrNull()
+            val callingUidIndex = intIndices.dropLast(1).lastOrNull()
+            if (targetUserIndex != null) {
+                hookPackageListQuery(
+                    method,
+                    "queryIntentActivitiesInternal",
+                    context,
+                    targetUserArgIndex = targetUserIndex,
+                    callingUidArgIndex = callingUidIndex
+                )
+            }
+        }
+        if (intentActivityMethods.isEmpty()) {
+            log(Log.WARN, "ComputerEngine.queryIntentActivitiesInternal overloads unavailable")
+        }
+
         var optionalHooks = 0
         methods.firstOrNull { method ->
             val p = method.parameterTypes
@@ -757,15 +811,6 @@ internal class SystemServerHook(private val module: XposedModule) {
             optionalHooks++
         }
 
-        methods.firstOrNull { method ->
-            val p = method.parameterTypes
-            method.name == "getInstalledApplications" && p.size == 4 &&
-                p[0] == Long::class.javaPrimitiveType && p[1] == Int::class.javaPrimitiveType &&
-                p[2] == Int::class.javaPrimitiveType && p[3] == Boolean::class.javaPrimitiveType
-        }?.let {
-            hookPackageListQuery(it, "getInstalledApplications", context, 1, 2)
-            optionalHooks++
-        }
 
         methods.firstOrNull { method ->
             val p = method.parameterTypes
