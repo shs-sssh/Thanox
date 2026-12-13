@@ -74,19 +74,24 @@ internal object IdentityValueGenerator {
     fun randomCarrierValues(): Map<String, String> {
         val carrier = carriers[random.nextInt(carriers.size)]
         val values = linkedMapOf(
-            "sim_country_iso" to carrier.countryIso,
+            // TelephonyManager returns ISO-3166 alpha-2 country codes in lowercase.
+            "sim_country_iso" to carrier.countryIso.lowercase(),
             "sim_operator" to carrier.mccMnc,
             "sim_operator_name" to carrier.operatorName,
-            "network_country_iso" to carrier.countryIso,
+            "network_country_iso" to carrier.countryIso.lowercase(),
             "network_operator" to carrier.mccMnc,
             "network_operator_name" to carrier.operatorName
         )
         values["line1_number"] = "+${carrier.dialCode}${digits(carrier.phoneDigits)}"
+        // ICCID issuer identification is tied to the selected carrier entry.
+        // Keep the same country/operator pair rather than deriving the prefix
+        // from the telephone country calling code alone.
+        val iccidIssuerPrefix = "89${carrier.dialCode}${carrier.mccMnc.drop(3)}"
         val iccidBaseLength = 19
-        val iccidBase = "89${carrier.dialCode}${digits((iccidBaseLength - 2 - carrier.dialCode.length).coerceAtLeast(1))}"
-            .take(iccidBaseLength)
-            .padEnd(iccidBaseLength, '0')
-        values["sim_serial"] = iccidBase + luhnCheckDigit(iccidBase)
+        val iccidBase = iccidIssuerPrefix +
+            digits((iccidBaseLength - iccidIssuerPrefix.length).coerceAtLeast(1))
+        values["sim_serial"] = iccidBase.take(iccidBaseLength) +
+            luhnCheckDigit(iccidBase.take(iccidBaseLength))
         return values
     }
 
