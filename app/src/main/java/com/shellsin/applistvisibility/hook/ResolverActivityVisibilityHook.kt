@@ -93,7 +93,8 @@ internal class ResolverActivityVisibilityHook(private val module: XposedModule) 
                 val activityInfo = info.activityInfo ?: return@firstNotNullOfOrNull null
                 val target = activityInfo.packageName?.takeIf { it.isNotBlank() }
                     ?: return@firstNotNullOfOrNull null
-                val targetUserId = info.targetUserId.takeIf { it >= 0 } ?: callerUserId
+                val targetUserId = readIntField(info, "targetUserId")
+                    ?.takeIf { it >= 0 } ?: callerUserId
                 callers.firstOrNull { caller ->
                     VisibilityConfigCodec.shouldHide(
                         cfg,
