@@ -633,7 +633,9 @@ internal class SystemServerHook(private val module: XposedModule) {
                             } else {
                                 val snapshot = if (modern) args.getOrNull(0) else null
                                 val target = packageNameOf(args.getOrNull(targetIndex))
-                                val callerUserId = userIdFromUid(uid)
+                                val callerUserId = if (modern) {
+                                    (args.getOrNull(2) as? Int) ?: userIdFromUid(uid)
+                                } else userIdFromUid(uid)
                                 val targetUserId = (args.getOrNull(userIndex) as? Int)
                                     ?: callerUserId
                                 val callers = packagesForUid(snapshot, uid).also { resolved ->
