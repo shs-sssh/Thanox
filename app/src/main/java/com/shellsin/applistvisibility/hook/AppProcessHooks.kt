@@ -3,6 +3,8 @@ package com.shellsin.applistvisibility.hook
 import android.os.Handler
 import android.os.Looper
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.ContextWrapper
@@ -248,7 +250,50 @@ internal class AppProcessHooks(
             }
             val uri = Uri.parse("content://com.shellsin.applistvisibility.provider/config")
             context.contentResolver.call(uri, "recordPrivacyUse", null, extras)
+            val userId = Process.myUid() / 100_000
+            val profileId = config.identityProfileByPackage["$userId:$packageName"]
+                ?: config.identityProfileByPackage[packageName]
+            val showNotification = config.identityProfiles.firstOrNull { it.id == profileId }?.showN == true
+            if (showNotification) {
+                val manager = context.getSystemService(NotificationManager::class.java) ?: return
+                val channelId = "thanox_identity_access"
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    manager.createNotificationChannel(
+                        NotificationChannel(
+                            channelId,
+                            "隐匿访问提醒",
+                            NotificationManager.IMPORTANCE_LOW
+                        ).apply { description = "应用读取已由隐匿配置替换的设备身份信息时提醒" }
+                    )
+                }
+                val notification = Notification.Builder(context, channelId)
+                    .setSmallIcon(android.R.drawable.ic_lock_lock)
+                    .setContentTitle("已替换设备身份信息")
+                    .setContentText("$packageName 读取了 ${identityFieldLabel(field)}，已返回配置值")
+                    .setAutoCancel(true)
+                    .build()
+                manager.notify(
+                    "thanox-identity-$packageName",
+                    31 * packageName.hashCode() + field.hashCode(),
+                    notification
+                )
+            }
         }.onFailure { log(Log.WARN, "Unable to record privacy access for $packageName/$field: $it") }
+    }
+
+    private fun identityFieldLabel(field: String): String = when (field) {
+        "serial" -> "设备序列号"
+        "device_id" -> "Device ID"
+        "android_id" -> "Android ID"
+        "line1_number" -> "本机号码"
+        "sim_serial" -> "SIM 序列号"
+        "sim_country_iso" -> "SIM 国家代码"
+        "sim_operator" -> "SIM 运营商代码"
+        "sim_operator_name" -> "SIM 运营商名称"
+        "network_country_iso" -> "网络国家代码"
+        "network_operator" -> "网络运营商代码"
+        "network_operator_name" -> "网络运营商名称"
+        else -> field.uppercase()
     }
 
     private fun recordIdentityOriginal(field: String, value: String) {
