@@ -2078,10 +2078,16 @@ internal class SystemServerHook(private val module: XposedModule) {
                             val callerPackage = readStringField(record, "launchedFromPackage")
                                 ?: readStringField(record, "mLaunchedFromPackage")
                             val cfg = currentFeatureConfig(context)
-                            if (!cfg.backgroundStartEnabled || callerUid == null ||
+                            if (!cfg.backgroundStartEnabled || callerUid == null) {
+                                false
+                            } else if (
                                 (callerUid < 10_000 && callerUid != 0 && callerUid != 2000) ||
                                 isHomeCaller(context, callerUid)
                             ) {
+                                // Preserve the exemption through ProcessList's later
+                                // process-start check; otherwise the second layer could
+                                // reject a system- or launcher-originated activity.
+                                markAllowedProcessStart(packageName, userId, "activity")
                                 false
                             } else {
                                 val callerPackages = context.packageManager.getPackagesForUid(callerUid)?.toSet().orEmpty() +
