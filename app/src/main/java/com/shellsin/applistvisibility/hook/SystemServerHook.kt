@@ -58,6 +58,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val backgroundServiceRegistrationHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val userManagerSnapshotRegistrationHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val standbyBlockedPackages = ConcurrentHashMap.newKeySet<String>()
+    private val standbyPendingTasks = ConcurrentHashMap<String, Runnable>()
     private val allowedProcessStarts = ConcurrentHashMap<String, Long>()
     private val wakeLockStateLock = Any()
     private val wakeLockObservations = LinkedHashMap<String, WakeLockObservation>()
@@ -2373,16 +2374,26 @@ internal class SystemServerHook(private val module: XposedModule) {
                             val userId = readIntField(record, "mUserId")
                                 ?: readIntField(record, "mUid")?.let(::userIdFromUid)
                                 ?: readIntField(record, "uid")?.let(::userIdFromUid)
-                            if (!packageName.isNullOrBlank() && userId != null) standbyBlockedPackages.remove("$userId:$packageName")
+                            if (!packageName.isNullOrBlank() && userId != null) {
+                                val key = "$userId:$packageName"
+                                standbyPendingTasks.remove(key)?.let(cleanupHandler::removeCallbacks)
+                                standbyBlockedPackages.remove(key)
+                            }
                         } else if (record != null && (state == "STOPPED" || state == "STOPPING")) {
                             val packageName = activityPackageName(record)
                             val userId = readIntField(record, "mUserId")
                             if (!packageName.isNullOrBlank() && userId != null) {
-                                cleanupHandler.postDelayed({
-                                    featureWorkerHandler.post {
-                                        runSmartStandby(context, packageName, userId, record)
+                                val key = "$userId:$packageName"
+                                standbyPendingTasks.remove(key)?.let(cleanupHandler::removeCallbacks)
+                                val work = Runnable {
+                                    if (standbyPendingTasks.remove(key) != null) {
+                                        featureWorkerHandler.post {
+                                            runSmartStandby(context, packageName, userId, record)
+                                        }
                                     }
-                                }, 1_000L)
+                                }
+                                standbyPendingTasks[key] = work
+                                cleanupHandler.postDelayed(work, 1_000L)
                             }
                         }
                         result
