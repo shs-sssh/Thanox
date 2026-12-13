@@ -296,7 +296,6 @@ internal class SystemServerHook(private val module: XposedModule) {
                 IntentFilter().apply {
                     addAction(Intent.ACTION_PACKAGE_ADDED)
                     addAction(Intent.ACTION_PACKAGE_REMOVED)
-                    addAction(Intent.ACTION_PACKAGE_CHANGED)
                     addDataScheme("package")
                 },
                 null,
