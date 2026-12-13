@@ -862,7 +862,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
 
             if (entry == FeatureEntry.WAKE_LOCK && wakeLockObservations.isEmpty()) {
                 Text(
-                    "尚未观察到唤醒锁请求。打开应用并让它执行相关操作后，这里会自动列出实际申请过的锁。",
+                    "尚未观察到唤醒锁申请。启用功能后，打开目标应用并执行相关操作，这里只记录后续实际发生的申请；不会扫描或追踪系统当前持有的锁。",
                     modifier = Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -918,7 +918,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                             val locks = wakeLockObservations.filter {
                                 it.packageName == app.packageName && it.userId == app.userId
                             }
-                            "${locks.size} 项锁记录 · ${locks.count { it.isHeld }} 持有中 · ${locks.count { it.blocked }} 次已拦截"
+                            "${locks.size} 种标签 · ${locks.sumOf { it.requestCount }} 次申请 · ${locks.count { it.blocked }} 种最近被拦截"
                         } else featureAppStatus(entry, app, config)
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -1861,9 +1861,9 @@ private fun AppFeatureDetailScreen(
                 }
                 FeatureEntry.WAKE_LOCK -> {
                     val wakeRules = config.wakeLockRules[app.key].orEmpty()
-                    Text("自动发现的唤醒锁（按标签和 flags 分别控制）")
+                    Text("实际申请过的唤醒锁（按标签和 flags 分别控制）")
                     if (appWakeLocks.isEmpty()) {
-                        Text("该应用尚无唤醒锁观察记录。")
+                        Text("该应用尚无申请记录。启用功能后执行相关操作即可发现标签。")
                     }
                     appWakeLocks.forEach { lock ->
                         val blocked = wakeRules.any { rule ->
@@ -1876,7 +1876,7 @@ private fun AppFeatureDetailScreen(
                                     Column(Modifier.weight(1f)) {
                                         Text(lock.tag, style = MaterialTheme.typography.bodyMedium)
                                         Text(
-                                            "flags=0x${lock.flags.toString(16)} · ${if (lock.isHeld) "持有中 × ${lock.heldCount}" else "当前未持有"}",
+                                            "flags=0x${lock.flags.toString(16)} · 已申请 ${lock.requestCount} 次",
                                             style = MaterialTheme.typography.bodySmall
                                         )
                                         Text(
@@ -1916,7 +1916,7 @@ private fun AppFeatureDetailScreen(
                             }
                         }
                     }
-                    Text("应用级批量开关会处理上面已观察到的所有锁；单项开关只处理对应标签和 flags。修改后会拦截后续获取，不会强制释放已经持有的锁。")
+                    Text("应用级批量开关会处理上面已观察到的所有标签；单项开关只处理对应标签和 flags。规则只影响后续申请，不会强制释放已经获得的锁。")
                     OutlinedTextField(tag, { tag = it }, Modifier.fillMaxWidth(), label = { Text("唤醒锁标签（* 表示全部）") }, singleLine = true)
                     OutlinedTextField(flagsText, { flagsText = it }, Modifier.fillMaxWidth(), label = { Text("Flags（十进制或 0x 十六进制）" ) }, singleLine = true)
                     Button(onClick = {
