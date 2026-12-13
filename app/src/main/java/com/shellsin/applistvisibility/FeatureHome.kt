@@ -404,7 +404,9 @@ private fun FeatureStatusCard(modifier: Modifier = Modifier) {
                 StatusLine("system_server", if (systemServerHook) "已加载" else "未确认")
             }
             Text("应用列表过滤：$filteredCount 次", style = MaterialTheme.typography.bodySmall)
-            if (statusMessage.isNotBlank()) {
+            if (statusMessage.isNotBlank() &&
+                statusMessage != "system_server Hook 安装检查完成"
+            ) {
                 Text(statusMessage, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -863,12 +865,16 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                     modifier = Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.labelSmall
                 )
-                Text(
-                    ConfigStore.hookStatusMessage(context),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                ConfigStore.hookStatusMessage(context)
+                    .takeIf { it.isNotBlank() && it != "system_server Hook 安装检查完成" }
+                    ?.let { message ->
+                        Text(
+                            message,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
             }
 
             Text(
