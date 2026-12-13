@@ -932,7 +932,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             .setPriority(XposedInterface.PRIORITY_HIGHEST)
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
-                try {
+                val decision = runCatching {
                     val args = chain.args
                     val target = args.getOrNull(packageArgIndex) as? String
                     val callingUid = args.getOrNull(callingUidArgIndex) as? Int
@@ -940,16 +940,13 @@ internal class SystemServerHook(private val module: XposedModule) {
                     val caller = if (target != null && callingUid != null) {
                         hiddenCallerForUid(callingUid, target, targetUserId ?: userIdFromUid(callingUid), context)
                     } else null
-                    if (caller != null) {
-                        onFiltered(context, caller, target!!, config.get().detailLog)
-                        null
-                    } else {
-                        chain.proceed()
-                    }
-                } catch (error: Throwable) {
-                    log(Log.WARN, "$name visibility check failed open: $error")
-                    chain.proceed()
-                }
+                    if (caller != null && target != null) {
+                        onFiltered(context, caller, target, config.get().detailLog)
+                        true
+                    } else false
+                }.onFailure { log(Log.WARN, "$name visibility check failed open: $it") }
+                    .getOrDefault(false)
+                if (decision) null else chain.proceed()
             }
         visibilityHookedMethods += name
         log(Log.INFO, "Hooked visibility query: $name")
@@ -1785,7 +1782,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 module.hook(method)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
-                        try {
+                        val hidden = runCatching {
                             val uid = Binder.getCallingUid()
                             val target = chain.args.firstOrNull { it is String } as? String
                             val callers = packagesForUid(null, uid)
@@ -1801,14 +1798,11 @@ internal class SystemServerHook(private val module: XposedModule) {
                             }
                             if (caller != null && target != null) {
                                 onFiltered(context, caller, target, cfg.detailLog)
-                                null
-                            } else {
-                                chain.proceed()
-                            }
-                        } catch (error: Throwable) {
-                            log(Log.ERROR, "Archived package hook failed: $error")
-                            chain.proceed()
-                        }
+                                true
+                            } else false
+                        }.onFailure { log(Log.ERROR, "Archived package hook decision failed open: $it") }
+                            .getOrDefault(false)
+                        if (hidden) null else chain.proceed()
                     }
             }
             log(Log.INFO, "Archived package hooks installed: ${methods.size}")
@@ -1830,24 +1824,19 @@ internal class SystemServerHook(private val module: XposedModule) {
             module.hook(method)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept { chain ->
-                    try {
+                    val forceEnabled = runCatching {
                         val cfg = currentConfig(context)
                         val changeId = (chain.getArg(0) as Number).toLong()
                         val appInfo = chain.getArg(1) as? ApplicationInfo
-                        if (cfg.forceMountData && changeId == APP_DATA_ISOLATION_CHANGE_ID &&
-                            appInfo != null
-                        ) {
-                            val callers = packagesForUid(null, appInfo.uid)
-                            if (callers.any { it in cfg.scope.keys } &&
-                                readSystemProperty(APP_DATA_ISOLATION_PROPERTY, true)
-                            ) true else chain.proceed()
-                        } else {
-                            chain.proceed()
-                        }
-                    } catch (error: Throwable) {
-                        log(Log.ERROR, "PlatformCompat hook failed: $error")
-                        chain.proceed()
-                    }
+                        cfg.forceMountData &&
+                            changeId == APP_DATA_ISOLATION_CHANGE_ID &&
+                            appInfo != null &&
+                            packagesForUid(null, appInfo.uid).any { it in cfg.scope.keys } &&
+                            readSystemProperty(APP_DATA_ISOLATION_PROPERTY, true)
+                    }.onFailure {
+                        log(Log.ERROR, "PlatformCompat hook decision failed open: $it")
+                    }.getOrDefault(false)
+                    if (forceEnabled) true else chain.proceed()
                 }
         }.onFailure {
             log(Log.WARN, "PlatformCompat hook unavailable: $it")
