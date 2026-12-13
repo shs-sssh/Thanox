@@ -91,7 +91,8 @@ object FeaturePolicyEngine {
         config: ThanoxFeatureConfig,
         app: CleanupContext,
         includeUnselected: Boolean = false,
-        allowWhenFeatureDisabled: Boolean = false
+        allowWhenFeatureDisabled: Boolean = false,
+        ignoreRecentTasks: Boolean = false
     ): Boolean {
         if ((!config.backgroundRunningEnabled && !allowWhenFeatureDisabled) ||
             app.isSystemOrCritical || app.hasForegroundService
@@ -104,7 +105,7 @@ object FeaturePolicyEngine {
         if (config.skipForeground && app.isForeground) return false
         if (config.skipAudioFocus && app.hasAudioFocus) return false
         if (config.skipNotifications && app.hasNotification) return false
-        if (config.skipRecentTasks && app.hasRecentTask) return false
+        if (config.skipRecentTasks && !ignoreRecentTasks && app.hasRecentTask) return false
         if (config.skipVpn && app.hasVpn) return false
         return true
     }
