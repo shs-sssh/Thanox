@@ -167,12 +167,15 @@ class ConfigProvider : ContentProvider() {
                             .map { it.toString() }.toSet()
                         val userLabelsJson = extras?.getString("userLabelsJson").orEmpty()
                             .ifBlank { "{}" }
-                        check(prefs.edit()
+                        // This is a rebuildable UI cache, not authoritative config.
+                        // Avoid synchronous disk I/O on the provider Binder thread when
+                        // uninstall/update broadcasts trigger a full snapshot refresh.
+                        prefs.edit()
                             .putString("installed_apps_snapshot", json)
                             .putStringSet("installed_apps_user_ids", userIds)
                             .putStringSet("installed_apps_failed_user_ids", failedUserIds)
                             .putString("installed_apps_user_labels", userLabelsJson)
-                            .commit())
+                            .apply()
                         requireNotNull(context).contentResolver.notifyChange(ConfigStore.CONFIG_URI, null)
                         putBoolean("ok", true)
                     }
