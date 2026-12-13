@@ -136,6 +136,18 @@ object FeaturePolicyEngine {
         return true
     }
 
+    fun isStandbyServiceExcepted(
+        config: ThanoxFeatureConfig,
+        packageRef: PackageUser,
+        componentClassName: String
+    ): Boolean {
+        val component = if (componentClassName.startsWith(".")) {
+            packageRef.packageName + componentClassName
+        } else componentClassName
+        val full = packageRef.packageName + "/" + component
+        return packageRef.userId.toString() + ":" + full in config.standbyServiceExceptions ||
+            full in config.standbyServiceExceptions
+    }
     fun isWakeLockBlocked(
         config: ThanoxFeatureConfig,
         packageRef: PackageUser,
