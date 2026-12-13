@@ -660,12 +660,6 @@ internal class SystemServerHook(private val module: XposedModule) {
                                         } else false
                                     }
                                 }
-                                if (caller != null && target != null) {
-                                    onFiltered(context, caller, target, cfg.detailLog)
-                                    true
-                                } else {
-                                    false
-                                }
                             }
                         } catch (error: Throwable) {
                             log(Log.ERROR, "Package visibility hook decision failed open: $error")
