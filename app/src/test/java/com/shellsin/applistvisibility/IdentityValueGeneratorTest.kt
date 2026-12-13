@@ -21,7 +21,7 @@ class IdentityValueGeneratorTest {
                 "sg" to "65", "us" to "1", "gb" to "44", "au" to "61",
                 "jp" to "81", "kr" to "82", "ca" to "1", "fr" to "33",
                 "de" to "49", "hk" to "852", "tw" to "886", "cn" to "86"
-            ).getValue(values["sim_country_iso"])
+            ).getValue(values["sim_country_iso"].orEmpty())
             val mnc = values["sim_operator"].orEmpty().drop(3)
             assertTrue(simSerial.startsWith("89$dialCode$mnc"))
             assertTrue(isLuhnValid(simSerial))
