@@ -188,6 +188,20 @@ class FeaturePolicyEngineTest {
         assertTrue(FeaturePolicyEngine.shouldEnterSmartStandby(config, FeaturePolicyEngine.CleanupContext(app), true))
     }
 
+    @Test fun standbyServiceExceptionsAreMatchedByComponentAndUser() {
+        val config = ThanoxFeatureConfig(
+            standbyServiceExceptions = setOf(
+                "0:example.app/example.app.SyncService"
+            )
+        )
+        assertTrue(FeaturePolicyEngine.isStandbyServiceExcepted(config, app, ".SyncService"))
+        assertTrue(FeaturePolicyEngine.isStandbyServiceExcepted(config, app, "example.app.SyncService"))
+        assertFalse(FeaturePolicyEngine.isStandbyServiceExcepted(
+            config, PackageUser("example.app", 10), ".SyncService"
+        ))
+        assertFalse(FeaturePolicyEngine.isStandbyServiceExcepted(config, app, ".OtherService"))
+    }
+
     @Test fun smartStandbyProtectsForegroundServices() {
         val config = ThanoxFeatureConfig(smartStandbyEnabled = true, smartStandbyPackages = setOf(app.key))
         assertFalse(FeaturePolicyEngine.shouldEnterSmartStandby(
@@ -305,7 +319,8 @@ class FeaturePolicyEngineTest {
             ),
             identityProfileByPackage = mapOf(app.key to "id"),
             sensorBlockEnabled = true,
-            sensorBlockedPackages = setOf(app.key)
+            sensorBlockedPackages = setOf(app.key),
+            standbyServiceExceptions = setOf("0:example.app/example.app.SyncService")
         )
         val decoded = ThanoxFeatureConfigCodec.decode(ThanoxFeatureConfigCodec.encode(original))
         assertTrue(decoded.backgroundStartEnabled)
@@ -319,5 +334,6 @@ class FeaturePolicyEngineTest {
         assertEquals(original.identityProfileByPackage, decoded.identityProfileByPackage)
         assertEquals(original.sensorBlockEnabled, decoded.sensorBlockEnabled)
         assertEquals(original.sensorBlockedPackages, decoded.sensorBlockedPackages)
+        assertEquals(original.standbyServiceExceptions, decoded.standbyServiceExceptions)
     }
 }
