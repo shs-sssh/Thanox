@@ -134,6 +134,33 @@ class FeaturePolicyEngineTest {
         assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(selected, FeaturePolicyEngine.CleanupContext(app, hasVpn = true)))
     }
 
+    @Test fun manualCleanupIncludesUnselectedAppsButKeepsSafetyExclusions() {
+        val disabled = ThanoxFeatureConfig(backgroundRunningEnabled = false)
+        val appState = FeaturePolicyEngine.CleanupContext(app)
+        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(disabled, appState))
+        assertTrue(FeaturePolicyEngine.shouldRunScreenOffCleanup(
+            disabled, appState, includeUnselected = true, allowWhenFeatureDisabled = true
+        ))
+        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(
+            disabled.copy(backgroundRunningKeep = setOf(app.key)),
+            appState,
+            includeUnselected = true,
+            allowWhenFeatureDisabled = true
+        ))
+        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(
+            disabled,
+            appState.copy(hasForegroundService = true),
+            includeUnselected = true,
+            allowWhenFeatureDisabled = true
+        ))
+        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(
+            disabled,
+            appState.copy(hasNotification = true),
+            includeUnselected = true,
+            allowWhenFeatureDisabled = true
+        ))
+    }
+
     @Test fun taskRemovalRequiresPackageRuleAndHonorsVpnSkip() {
         val config = ThanoxFeatureConfig(taskCleanupEnabled = true, taskCleanupPackages = setOf(app.key))
         assertTrue(FeaturePolicyEngine.shouldRunTaskRemovalCleanup(config, FeaturePolicyEngine.CleanupContext(app)))
