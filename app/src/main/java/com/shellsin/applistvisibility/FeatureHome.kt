@@ -2218,7 +2218,20 @@ private fun PrivacySettingsScreen(
                         Text("显示隐匿访问通知", Modifier.weight(1f))
                         Switch(showN, onCheckedChange = { showN = it })
                     }
-                    Text("需要修改的值", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("需要修改的值", modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium)
+                        OutlinedButton(onClick = {
+                            values = values.toMutableMap().apply {
+                                putAll(IdentityValueGenerator.randomCarrierValues())
+                            }
+                        }) { Text("随机运营商组合") }
+                    }
+                    Text(
+                        "国家码、MCC/MNC、运营商名称、网络参数和号码按同一国家/运营商成组生成。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     fields.forEach { (key, label) ->
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(label, style = MaterialTheme.typography.labelLarge)
@@ -2235,9 +2248,15 @@ private fun PrivacySettingsScreen(
                                 trailingIcon = {
                                     TextButton(onClick = {
                                         values = values.toMutableMap().apply {
-                                            put(key, randomIdentityValue(key))
+                                            if (key in IdentityValueGenerator.carrierFields) {
+                                                putAll(IdentityValueGenerator.randomCarrierValues())
+                                            } else {
+                                                put(key, IdentityValueGenerator.randomValue(key))
+                                            }
                                         }
-                                    }) { Text("随机") }
+                                    }) {
+                                        Text(if (key in IdentityValueGenerator.carrierFields) "随机组合" else "随机")
+                                    }
                                 }
                             )
                         }
@@ -2449,47 +2468,6 @@ private fun CopyValueAction(value: String?) {
         onClick = { value?.takeIf { it.isNotBlank() }?.let { clipboard.setText(AnnotatedString(it)) } }
     ) {
         Text("复制")
-    }
-}
-
-private fun randomIdentityValue(field: String): String {
-    val random = java.security.SecureRandom()
-    fun digits(length: Int) = buildString(length) {
-        repeat(length) { append(random.nextInt(10)) }
-    }
-    fun hex(length: Int) = buildString(length) {
-        repeat(length) { append("0123456789abcdef"[random.nextInt(16)]) }
-    }
-    fun luhn(base: String): String {
-        var sum = 0
-        base.reversed().forEachIndexed { index, char ->
-            var digit = char.digitToInt()
-            if (index % 2 == 0) digit *= 2
-            sum += digit / 10 + digit % 10
-        }
-        return ((10 - sum % 10) % 10).toString()
-    }
-    return when {
-        field == "android_id" -> hex(16)
-        field == "serial" -> buildString(12) {
-            repeat(12) { append("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[random.nextInt(34)]) }
-        }
-        field == "device_id" || field.startsWith("imei_") -> {
-            val base = digits(14)
-            base + luhn(base)
-        }
-        field == "sim_serial" -> {
-            val base = digits(19)
-            base + luhn(base)
-        }
-        field.startsWith("meid_") -> hex(14).uppercase()
-        field == "line1_number" -> "+1${digits(10)}"
-        field.endsWith("_country_iso") -> buildString(2) {
-            repeat(2) { append(('A'.code + random.nextInt(26)).toChar()) }
-        }
-        field.endsWith("_operator") -> digits(6)
-        field.endsWith("_operator_name") -> listOf("Example Mobile", "Test Wireless", "Demo Network")[random.nextInt(3)]
-        else -> hex(12)
     }
 }
 
