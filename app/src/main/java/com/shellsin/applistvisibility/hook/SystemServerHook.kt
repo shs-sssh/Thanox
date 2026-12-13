@@ -3482,6 +3482,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             val extras = android.os.Bundle().apply {
                 putBoolean("active", active)
                 putString("message", message)
+                putInt("versionCode", com.shellsin.applistvisibility.BuildConfig.VERSION_CODE)
             }
             context.contentResolver.call(ConfigStore.CONFIG_URI, "setHookStatus", null, extras)
         }.onFailure {
