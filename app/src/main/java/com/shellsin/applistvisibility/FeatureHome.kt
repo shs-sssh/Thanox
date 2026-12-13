@@ -1932,6 +1932,7 @@ private fun PrivacySettingsScreen(
 
     val fields = listOf(
         "device_id" to "Device ID（旧版接口）",
+        "serial" to "设备序列号",
         "android_id" to "Android ID",
         "line1_number" to "本机号码",
         "sim_serial" to "SIM 卡序列号",
