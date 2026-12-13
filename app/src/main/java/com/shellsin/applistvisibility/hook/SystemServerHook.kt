@@ -58,6 +58,8 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val packageNameFields = ConcurrentHashMap<Class<*>, Field>()
     private val visibilityHookActive = ThreadLocal<Boolean>()
     private val visibilityHookedMethods = ConcurrentHashMap.newKeySet<String>()
+    private val configuredVisibilityHookInstallLock = Any()
+    private val configuredVisibilityHookInstallers = ConcurrentHashMap.newKeySet<String>()
     private val filterCountPublicationPending = java.util.concurrent.atomic.AtomicBoolean(false)
     private val backgroundServiceResolverHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val backgroundServiceRegistrationHookInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -158,12 +160,9 @@ internal class SystemServerHook(private val module: XposedModule) {
         reloadFeatureConfig(context)
         val installers = listOf<Pair<String, () -> Unit>>(
             "app-list visibility" to { installPackageVisibilityHook(loader, context) },
-            // HMA-OSS does not rely on AppsFilter alone. Keep its ComputerEngine,
-            // UsageStats and auxiliary query paths as well, with per-UID fast paths
-            // and a local IPackageManager UID cache to avoid repeated Binder lookups.
-            "HMA PackageManager query visibility" to { installPackageManagerQueryHooks(loader, context) },
-            "HMA UsageStats visibility" to { installUsageStatsVisibilityHooks(loader, context) },
-            "HMA auxiliary visibility" to { installAuxiliaryVisibilityHooks(loader, context) },
+            // HMA-specific package and UsageStats query hooks are installed only
+            // while at least one app has a visibility rule. Do not put broad
+            // auxiliary-service hooks on every system_server startup.
             "background start" to { installBackgroundStartHooks(loader, context) },
             "smart standby service restart" to { installStandbyServiceRestartHook(loader, context) },
             "task removal" to { installTaskRemovalHook(loader, context) },
@@ -1000,6 +999,33 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
         return field?.let { runCatching { it.get(state) as? String }.getOrNull() }
             ?.takeIf { it.isNotBlank() }
+    }
+
+    private fun installConfiguredVisibilityQueryHooks(loader: ClassLoader, context: Context) {
+        if (config.get().scope.isEmpty()) return
+        synchronized(configuredVisibilityHookInstallLock) {
+            val installers = listOf(
+                "HMA PackageManager query visibility" to {
+                    installPackageManagerQueryHooks(loader, context)
+                },
+                "HMA UsageStats visibility" to {
+                    installUsageStatsVisibilityHooks(loader, context)
+                }
+            )
+            installers.forEach { (name, installFeature) ->
+                if (name in configuredVisibilityHookInstallers) return@forEach
+                runCatching { installFeature() }
+                    .onSuccess {
+                        configuredVisibilityHookInstallers += name
+                        log(Log.INFO, "$name enabled because visibility rules are configured")
+                    }
+                    .onFailure {
+                        // These are optional compatibility hooks. A signature change
+                        // must not fail the core AppsFilter or other Thanox installers.
+                        log(Log.WARN, "Unable to install $name: $it")
+                    }
+            }
+        }
     }
 
     private fun installPackageManagerQueryHooks(loader: ClassLoader, context: Context) {
@@ -4091,6 +4117,11 @@ internal class SystemServerHook(private val module: XposedModule) {
             config.set(next)
             configLoaded = true
             visibilityHiddenTargets.clear()
+            if (next.scope.isNotEmpty()) {
+                systemServerClassLoader?.let { loader ->
+                    installConfiguredVisibilityQueryHooks(loader, context)
+                }
+            }
             if (next.forceMountData) {
                 systemServerClassLoader?.let { loader ->
                     installPlatformCompatHook(loader, context)
