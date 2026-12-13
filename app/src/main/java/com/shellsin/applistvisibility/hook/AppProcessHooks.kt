@@ -62,10 +62,7 @@ internal class AppProcessHooks(
         if (config.privacyEnabled &&
             (packageKey in config.identityProfileByPackage || packageName in config.identityProfileByPackage)
         ) installIdentityHooks(loader)
-        if (FeaturePolicyEngine.shouldBlockSensors(
-                config, com.shellsin.applistvisibility.PackageUser(packageName, userId)
-            )
-        ) installSensorBlockHooks(loader)
+        if (config.sensorBlockEnabled) installSensorBlockHooks(loader)
     }
 
 
