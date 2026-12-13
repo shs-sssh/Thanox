@@ -2413,7 +2413,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         activeServicesCaptureHookInstalled = true
     }
 
-    private fun unbindClientServiceConnections(packageName: String, userId: Int): Int {
+    private fun unbindClientServiceConnections(packageName: String, userId: Int, cfg: ThanoxFeatureConfig): Int {
         val activeServices = activeServicesInstance ?: error("ActiveServices instance not captured")
         val amField = generateSequence(activeServices.javaClass as Class<*>?) { it.superclass }
             .mapNotNull { runCatching { it.getDeclaredField("mAm") }.getOrNull() }
@@ -2450,7 +2450,6 @@ internal class SystemServerHook(private val module: XposedModule) {
             }.getOrNull()
             recordUid?.let { userIdFromUid(it) == userId } == true && clientPackage == packageName
         }
-        val cfg = currentFeatureConfig(getSystemContext() ?: error("System context unavailable"))
         val hasComponentExceptions = cfg.standbyServiceExceptions.any { key ->
             key.startsWith("$userId:$packageName/") || key.startsWith("$packageName/")
         }
@@ -2607,7 +2606,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             }
             if (cfg.standbyUnbindServices) {
                 runCatching {
-                    val count = unbindClientServiceConnections(packageName, userId)
+                    val count = unbindClientServiceConnections(packageName, userId, cfg)
                     log(Log.INFO, "Smart standby unbound $count client service connections for $packageName user=$userId")
                 }.onFailure { log(Log.WARN, "Unable to unbind client services for $packageName user=$userId: $it") }
             }
