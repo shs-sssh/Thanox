@@ -3433,14 +3433,16 @@ internal class SystemServerHook(private val module: XposedModule) {
             ?: error("MediaFocusControl.getFocusStack unavailable")
         val stack = stackMethod.invoke(focusController) as? List<*>
             ?: error("Audio focus stack unavailable")
-        val owner = stack.lastOrNull() ?: return@runCatching emptySet()
-        val uidMethod = generateSequence(owner.javaClass as Class<*>?) { it.superclass }
-            .flatMap { it.declaredMethods.asSequence() }
-            .firstOrNull { it.name == "getClientUid" && it.parameterTypes.isEmpty() }
-            ?.apply { isAccessible = true }
-            ?: error("Audio focus owner UID unavailable")
-        val uid = uidMethod.invoke(owner) as? Int ?: error("Audio focus owner UID invalid")
-        setOf(uid)
+        if (stack.isEmpty()) return@runCatching emptySet()
+        stack.mapNotNullTo(hashSetOf()) { owner ->
+            if (owner == null) return@mapNotNullTo null
+            val uidMethod = generateSequence(owner.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { it.name == "getClientUid" && it.parameterTypes.isEmpty() }
+                ?.apply { isAccessible = true }
+                ?: return@mapNotNullTo null
+            (uidMethod.invoke(owner) as? Int)?.takeIf { it >= 0 }
+        }
     }.getOrNull()
 
     private fun registerFeatureConfigObserver(context: Context) {
