@@ -4,8 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * A WakeLock tuple discovered in system_server.
- * heldCount tracks live Binder tokens for this (tag, flags, package, user) tuple.
+ * A lightweight record of a wake-lock request observed at acquisition time.
+ * It deliberately does not track Binder tokens or whether the lock remains held.
  */
 internal data class WakeLockObservation(
     val tag: String,
@@ -14,10 +14,9 @@ internal data class WakeLockObservation(
     val userId: Int,
     val firstSeenAt: Long,
     val lastSeenAt: Long,
-    val heldCount: Int,
+    val requestCount: Int,
     val blocked: Boolean
 ) {
-    val isHeld: Boolean get() = heldCount > 0
     val key: String get() = "$userId:$packageName:$flags:$tag"
 }
 
@@ -33,7 +32,7 @@ internal object WakeLockObservationCodec {
                         .put("userId", item.userId)
                         .put("firstSeenAt", item.firstSeenAt)
                         .put("lastSeenAt", item.lastSeenAt)
-                        .put("heldCount", item.heldCount)
+                        .put("requestCount", item.requestCount)
                         .put("blocked", item.blocked)
                 )
             }
@@ -58,7 +57,7 @@ internal object WakeLockObservationCodec {
                             userId = userId,
                             firstSeenAt = row.optLong("firstSeenAt"),
                             lastSeenAt = row.optLong("lastSeenAt"),
-                            heldCount = row.optInt("heldCount").coerceAtLeast(0),
+                            requestCount = row.optInt("requestCount", 1).coerceAtLeast(1),
                             blocked = row.optBoolean("blocked")
                         )
                     )
