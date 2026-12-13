@@ -1900,16 +1900,29 @@ internal class SystemServerHook(private val module: XposedModule) {
         "$userId:$packageName:$hostingType"
 
     private fun markAllowedProcessStart(packageName: String, userId: Int, hostingType: String) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (allowedProcessStarts.size >= 512) {
+            allowedProcessStarts.forEach { (key, deadline) ->
+                if (deadline <= now) allowedProcessStarts.remove(key, deadline)
+            }
+        }
         allowedProcessStarts[processStartAllowanceKey(packageName, userId, hostingType)] =
-            android.os.SystemClock.elapsedRealtime() + 10_000L
+            now + 10_000L
     }
 
     private fun consumeAllowedProcessStart(packageName: String, userId: Int, hostingType: String?): Boolean {
         if (hostingType.isNullOrBlank()) return false
-        val deadline = allowedProcessStarts.remove(
-            processStartAllowanceKey(packageName, userId, hostingType)
-        ) ?: return false
-        return android.os.SystemClock.elapsedRealtime() <= deadline
+        val types = when (hostingType) {
+            "top-activity", "next-activity", "next-top-activity" -> listOf(hostingType, "activity")
+            else -> listOf(hostingType)
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        return types.any { type ->
+            val deadline = allowedProcessStarts.remove(
+                processStartAllowanceKey(packageName, userId, type)
+            )
+            deadline != null && now <= deadline
+        }
     }
     private fun installBackgroundStartHooks(loader: ClassLoader, context: Context) {
         val firewall = runCatching { loader.loadClass("com.android.server.firewall.IntentFirewall") }
