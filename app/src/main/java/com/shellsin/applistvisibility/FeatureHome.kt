@@ -176,6 +176,7 @@ internal enum class FeatureEntry(val iconRes: Int, val title: String, val summar
     PERMISSIONS(R.drawable.ic_feature_permissions, "权限管理", "按权限分类管理 AppOps 模式"),
     SMART_STANDBY(R.drawable.ic_feature_standby, "乖巧模式", "管理应用进入后台后的服务和待机规则"),
     WAKE_LOCK(R.drawable.ic_feature_wakelock, "唤醒拦截", "按应用、标签和标志位管理唤醒锁"),
+    SENSORS(R.drawable.ic_feature_sensor, "关闭传感器", "阻止指定应用注册传感器监听和读取传感器列表"),
     SHORTCUTS(R.drawable.ic_feature_shortcuts, "净化快捷方式", "按标签规则清理应用动态快捷方式"),
     PRIVACY(R.drawable.ic_feature_privacy, "隐匿", "按应用管理设备与 SIM 身份字段"),
     APP_VISIBILITY(R.drawable.ic_feature_privacy, "隐藏应用列表", "管理其他应用能够看到的应用"),
@@ -199,7 +200,8 @@ private val homeFeatureGroups = listOf(
         listOf(
             FeatureEntry.PERMISSIONS,
             FeatureEntry.PRIVACY,
-            FeatureEntry.WAKE_LOCK
+            FeatureEntry.WAKE_LOCK,
+            FeatureEntry.SENSORS
         )
     ),
     HomeFeatureGroup(
@@ -602,6 +604,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                     }
                 }
             }
+            FeatureEntry.SENSORS -> key in config.sensorBlockedPackages || name in config.sensorBlockedPackages
             FeatureEntry.SHORTCUTS -> key in config.shortcutPackages || name in config.shortcutPackages
             FeatureEntry.PRIVACY -> key in config.identityProfileByPackage || name in config.identityProfileByPackage
             else -> false
@@ -659,6 +662,11 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                     )
                 }
             }
+            FeatureEntry.SENSORS -> base.copy(
+                sensorBlockEnabled = true,
+                sensorBlockedPackages = if (enabled) base.sensorBlockedPackages + key
+                    else base.sensorBlockedPackages - key
+            )
             FeatureEntry.SHORTCUTS -> base.copy(
                 shortcutCleanerEnabled = true,
                 shortcutPackages = if (enabled) base.shortcutPackages + key else base.shortcutPackages - key
@@ -678,7 +686,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
     }
 
     fun requestPackageScope(pkg: String) {
-        if (entry == FeatureEntry.PRIVACY) {
+        if (entry == FeatureEntry.PRIVACY || entry == FeatureEntry.SENSORS) {
             val name = packageName(packageKey(pkg))
             ThanoxRemoteConfig.requestScope(name) { _, result -> message = "$name：$result" }
         }
@@ -760,6 +768,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
         FeatureEntry.PERMISSIONS -> config.appOpsEnabled
         FeatureEntry.SMART_STANDBY -> config.smartStandbyEnabled
         FeatureEntry.WAKE_LOCK -> config.wakeLockEnabled
+        FeatureEntry.SENSORS -> config.sensorBlockEnabled
         FeatureEntry.SHORTCUTS -> config.shortcutCleanerEnabled
         FeatureEntry.PRIVACY -> config.privacyEnabled
         else -> false
@@ -789,6 +798,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
                         FeatureEntry.PERMISSIONS -> config.copy(appOpsEnabled = value)
                         FeatureEntry.SMART_STANDBY -> config.copy(smartStandbyEnabled = value)
                         FeatureEntry.WAKE_LOCK -> config.copy(wakeLockEnabled = value)
+                        FeatureEntry.SENSORS -> config.copy(sensorBlockEnabled = value)
                         FeatureEntry.SHORTCUTS -> config.copy(shortcutCleanerEnabled = value)
                         FeatureEntry.PRIVACY -> config.copy(privacyEnabled = value)
                         else -> config
@@ -1433,6 +1443,12 @@ private fun FeatureGlobalSettingsScreen(
                     }
                     Text("唤醒锁标签规则在应用详情中设置。")
                 }
+                FeatureEntry.SENSORS -> {
+                    SkipOption("启用传感器访问拦截", config.sensorBlockEnabled) {
+                        save(config.copy(sensorBlockEnabled = it))
+                    }
+                    Text("应用详情中选择要阻止的应用。启用应用规则后需授予该应用的 LSPosed 作用域；会隐藏传感器枚举结果，并拒绝普通监听、触发式监听和直接通道配置。")
+                }
                 FeatureEntry.SHORTCUTS -> {
                     SkipOption("启用快捷方式净化", config.shortcutCleanerEnabled) {
                         save(config.copy(shortcutCleanerEnabled = it))
@@ -1470,6 +1486,7 @@ internal fun featureAppStatus(entry: FeatureEntry, app: HomeApp, config: ThanoxF
         FeatureEntry.PERMISSIONS -> "${config.appOps[key]?.size ?: 0} 条权限策略"
         FeatureEntry.SMART_STANDBY -> if (key in config.smartStandbyPackages) "已加入乖巧模式" else "未启用"
         FeatureEntry.WAKE_LOCK -> "${config.wakeLockRules[key]?.size ?: 0} 条唤醒锁规则"
+        FeatureEntry.SENSORS -> if (key in config.sensorBlockedPackages) "已阻止传感器访问" else "允许传感器访问"
         FeatureEntry.SHORTCUTS -> if (key in config.shortcutPackages) "已启用快捷方式净化" else "未启用"
         FeatureEntry.PRIVACY -> if (key in config.identityProfileByPackage) "已绑定隐匿配置" else "未绑定配置"
         else -> ""
@@ -1857,6 +1874,23 @@ private fun AppFeatureDetailScreen(
                             }) { Text("删除") }
                         }
                     }
+                }
+                FeatureEntry.SENSORS -> {
+                    val selected = app.key in config.sensorBlockedPackages
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("阻止该应用访问传感器", Modifier.weight(1f))
+                        Switch(selected, onCheckedChange = { blocked ->
+                            update(config.copy(
+                                sensorBlockEnabled = true,
+                                sensorBlockedPackages = if (blocked) config.sensorBlockedPackages + app.key
+                                    else config.sensorBlockedPackages - app.key
+                            ))
+                            if (blocked) requestScope()
+                        })
+                    }
+                    Text("此功能在目标应用进程内拦截 SensorManager：注册监听和触发式监听返回失败，传感器列表及默认传感器查询返回空。需要授予当前应用对应的 LSPosed 作用域。")
+                    if (scopeMessage.isNotBlank()) Text(scopeMessage, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = ::requestScope) { Text("申请 LSPosed 作用域") }
                 }
                 FeatureEntry.SHORTCUTS -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
