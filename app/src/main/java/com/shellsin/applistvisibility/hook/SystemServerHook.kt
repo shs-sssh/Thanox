@@ -2224,32 +2224,40 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .setPriority(XposedInterface.PRIORITY_HIGHEST)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
-                        val info = chain.args.getOrNull(1) as? ApplicationInfo
-                        val intentFlags = chain.args.getOrNull(3) as? Int
-                        if (info == null || intentFlags == null ||
-                            intentFlags and 0x00000004 == 0 || isSystemOrCritical(context, info.uid, info.packageName)
-                        ) {
-                            chain.proceed()
-                        } else {
-                            val userId = userIdFromUid(info.uid)
-                            val isForeground = context.getSystemService(ActivityManager::class.java)
-                                ?.runningAppProcesses.orEmpty().any { process ->
-                                    process.uid == info.uid &&
-                                        process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
-                                }
-                            val priorDecisionAllowed = consumeAllowedProcessStart(info.packageName, userId)
-                            val blocked = !priorDecisionAllowed && FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
-                                currentFeatureConfig(context),
-                                PackageUser(info.packageName, userId),
-                                isFromBackground = true,
-                                targetIsForeground = isForeground
-                            )
-                            if (blocked) {
-                                log(Log.INFO, "Blocked background process start: user=$userId package=${info.packageName} flags=0x${intentFlags.toString(16)}")
-                                null
+                        val blocked = runCatching {
+                            val info = chain.args.getOrNull(1) as? ApplicationInfo
+                            val intentFlags = chain.args.getOrNull(3) as? Int
+                            if (info == null || intentFlags == null ||
+                                intentFlags and 0x00000004 == 0 ||
+                                isSystemOrCritical(context, info.uid, info.packageName)
+                            ) {
+                                false
                             } else {
-                                chain.proceed()
+                                val userId = userIdFromUid(info.uid)
+                                val isForeground = context.getSystemService(ActivityManager::class.java)
+                                    ?.runningAppProcesses.orEmpty().any { process ->
+                                        process.uid == info.uid &&
+                                            process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+                                    }
+                                val priorDecisionAllowed = consumeAllowedProcessStart(info.packageName, userId)
+                                !priorDecisionAllowed && FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
+                                    currentFeatureConfig(context),
+                                    PackageUser(info.packageName, userId),
+                                    isFromBackground = true,
+                                    targetIsForeground = isForeground
+                                )
                             }
+                        }.onFailure {
+                            log(Log.WARN, "ProcessList background-start decision failed open: " + it)
+                        }.getOrDefault(false)
+                        if (blocked) {
+                            val info = chain.args.getOrNull(1) as? ApplicationInfo
+                            val flags = chain.args.getOrNull(3) as? Int ?: 0
+                            log(Log.INFO, "Blocked background process start: package=" + info?.packageName +
+                                " flags=0x" + flags.toString(16))
+                            null
+                        } else {
+                            chain.proceed()
                         }
                     }
             }
