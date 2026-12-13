@@ -783,13 +783,16 @@ internal class SystemServerHook(private val module: XposedModule) {
     private fun invokePackagesForUid(snapshot: Any, uid: Int): Array<String>? {
         val snapshotClass = snapshot.javaClass
         val method = packageLookupMethods[snapshotClass] ?: run {
-            val found = generateSequence(snapshotClass as Class<*>?) { it.superclass }
+            val candidate = generateSequence(snapshotClass as Class<*>?) { it.superclass }
                 .flatMap { it.declaredMethods.asSequence() }
                 .firstOrNull {
                     it.name == "getPackagesForUid" &&
                         it.parameterTypes.size == 1 &&
                         it.parameterTypes[0] == Int::class.javaPrimitiveType
-                }?.apply { isAccessible = true }
+                }
+            val found = candidate?.takeIf {
+                runCatching { it.isAccessible = true }.isSuccess
+            }
             if (found != null) packageLookupMethods.putIfAbsent(snapshotClass, found)
             found
         } ?: return null
@@ -808,10 +811,12 @@ internal class SystemServerHook(private val module: XposedModule) {
         if (state == null) return null
         val concreteClass = state.javaClass
         val getter = packageNameGetters[concreteClass] ?: run {
-            val found = generateSequence(concreteClass as Class<*>?) { it.superclass }
+            val candidate = generateSequence(concreteClass as Class<*>?) { it.superclass }
                 .flatMap { it.declaredMethods.asSequence() }
                 .firstOrNull { it.name == "getPackageName" && it.parameterTypes.isEmpty() }
-                ?.apply { isAccessible = true }
+            val found = candidate?.takeIf {
+                runCatching { it.isAccessible = true }.isSuccess
+            }
             if (found != null) packageNameGetters.putIfAbsent(concreteClass, found)
             found
         }
@@ -823,9 +828,11 @@ internal class SystemServerHook(private val module: XposedModule) {
         val field = packageNameFields[concreteClass] ?: run {
             val found = generateSequence(concreteClass as Class<*>?) { it.superclass }
                 .flatMap { type -> listOf("mName", "name").mapNotNull { fieldName ->
-                    runCatching { type.getDeclaredField(fieldName) }.getOrNull()
+                    runCatching {
+                        type.getDeclaredField(fieldName).apply { isAccessible = true }
+                    }.getOrNull()
                 }.asSequence() }
-                .firstOrNull()?.apply { isAccessible = true }
+                .firstOrNull()
             if (found != null) packageNameFields.putIfAbsent(concreteClass, found)
             found
         }
