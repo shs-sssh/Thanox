@@ -1845,12 +1845,19 @@ internal class SystemServerHook(private val module: XposedModule) {
     }
 
 
-    private fun markAllowedProcessStart(packageName: String, userId: Int) {
-        allowedProcessStarts["$userId:$packageName"] = android.os.SystemClock.elapsedRealtime() + 10_000L
+    private fun processStartAllowanceKey(packageName: String, userId: Int, hostingType: String): String =
+        "$userId:$packageName:$hostingType"
+
+    private fun markAllowedProcessStart(packageName: String, userId: Int, hostingType: String) {
+        allowedProcessStarts[processStartAllowanceKey(packageName, userId, hostingType)] =
+            android.os.SystemClock.elapsedRealtime() + 10_000L
     }
 
-    private fun consumeAllowedProcessStart(packageName: String, userId: Int): Boolean {
-        val deadline = allowedProcessStarts.remove("$userId:$packageName") ?: return false
+    private fun consumeAllowedProcessStart(packageName: String, userId: Int, hostingType: String?): Boolean {
+        if (hostingType.isNullOrBlank()) return false
+        val deadline = allowedProcessStarts.remove(
+            processStartAllowanceKey(packageName, userId, hostingType)
+        ) ?: return false
         return android.os.SystemClock.elapsedRealtime() <= deadline
     }
     private fun installBackgroundStartHooks(loader: ClassLoader, context: Context) {
@@ -1959,7 +1966,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                                     if (shouldBlock) {
                                         log(Log.INFO, "Blocked background ${method.name}: callerUid=$callerUid targets=$targetPackages")
                                     } else {
-                                        targetPackages.forEach { markAllowedProcessStart(it, userId) }
+                                        targetPackages.forEach { markAllowedProcessStart(it, userId, "broadcast") }
                                     }
                                 }
                             }
@@ -2040,7 +2047,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                                         isDefaultSmsApp = isDefaultSmsApplication(context, packageName, userId)
                                     )
                                 )
-                                if (!blocked) markAllowedProcessStart(packageName, userId)
+                                if (!blocked) markAllowedProcessStart(packageName, userId, "activity")
                                 blocked
                             }
                         }
@@ -2185,7 +2192,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                             log(Log.INFO, "Blocked background service resolution: callerUid=$callerUid target=$userId:$packageName")
                             null
                         } else {
-                            markAllowedProcessStart(packageName, userId)
+                            markAllowedProcessStart(packageName, userId, "service")
                             result
                         }
                     } catch (error: Throwable) {
@@ -2207,7 +2214,8 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.getOrNull() ?: readStringField(hostingRecord, "mHostingName") ?: return null
         val name = rawName.substringAfter('{', rawName).substringBefore('}').trim()
         val className = if ('/' in name) name.substringAfter('/') else name
-        return className.takeIf { it.isNotBlank() }
+        if (className.isBlank()) return null
+        return if (className.startsWith(".")) packageName + className else className
     }
 
     private fun installBackgroundProcessStartHook(loader: ClassLoader, context: Context) {
@@ -2256,7 +2264,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                                 }
                                 val target = PackageUser(info.packageName, userId)
                                 val policy = currentFeatureConfig(context)
-                                val priorDecisionAllowed = consumeAllowedProcessStart(info.packageName, userId)
+                                val priorDecisionAllowed = consumeAllowedProcessStart(info.packageName, userId, hostingType)
                                 val backgroundStartBlocked = !priorDecisionAllowed &&
                                     FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
                                         policy,
@@ -2268,7 +2276,10 @@ internal class SystemServerHook(private val module: XposedModule) {
                                 val standbyException = serviceClassName?.let {
                                     FeaturePolicyEngine.isStandbyServiceExcepted(policy, target, it)
                                 } == true
-                                val standbyServiceBlocked = !standbyException &&
+                                val unknownServiceWithException = hostingType == "service" &&
+                                    serviceClassName == null &&
+                                    FeaturePolicyEngine.hasStandbyServiceExceptions(policy, target)
+                                val standbyServiceBlocked = !standbyException && !unknownServiceWithException &&
                                     FeaturePolicyEngine.shouldBlockSmartStandbyServiceStart(
                                         policy, target, isServiceStart = hostingType == "service"
                                     )
@@ -2391,15 +2402,20 @@ internal class SystemServerHook(private val module: XposedModule) {
                             val target = resolvedComponent?.packageName ?: intent?.getPackage()
                             val cfg = currentFeatureConfig(context)
                             val key = if (target.isNullOrBlank() || userId == null) "" else "$userId:$target"
-                            val serviceExcepted = !target.isNullOrBlank() && userId != null &&
-                                resolvedComponent != null && FeaturePolicyEngine.isStandbyServiceExcepted(
-                                    cfg, PackageUser(target, userId), resolvedComponent.className
+                            val targetRef = if (!target.isNullOrBlank() && userId != null) {
+                                PackageUser(target, userId)
+                            } else null
+                            val serviceExcepted = targetRef != null && resolvedComponent != null &&
+                                FeaturePolicyEngine.isStandbyServiceExcepted(
+                                    cfg, targetRef, resolvedComponent.className
                                 )
+                            val unknownServiceWithException = targetRef != null && resolvedComponent == null &&
+                                FeaturePolicyEngine.hasStandbyServiceExceptions(cfg, targetRef)
                             val selectedForStandby = !target.isNullOrBlank() &&
                                 (target in cfg.smartStandbyPackages || "$userId:$target" in cfg.smartStandbyPackages)
                             cfg.smartStandbyEnabled && cfg.standbyBlockServiceRestart &&
                                 selectedForStandby && key.isNotBlank() && key in standbyBlockedPackages &&
-                                !serviceExcepted
+                                !serviceExcepted && !unknownServiceWithException
                         }.onFailure {
                             log(Log.WARN, "Smart-standby restart decision failed open: " + it)
                         }.getOrDefault(false)
