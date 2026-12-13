@@ -220,6 +220,7 @@ class ConfigProvider : ContentProvider() {
                 prefs.edit()
                     .putBoolean("hook_active", extras?.getBoolean("active", false) ?: false)
                     .putString("hook_status_message", extras?.getString("message").orEmpty())
+                    .putInt("hook_version_code", extras?.getInt("versionCode", 0) ?: 0)
                     .putLong("hook_status_time", System.currentTimeMillis())
                     .commit()
                 putBoolean("ok", true)
