@@ -1997,70 +1997,76 @@ internal class SystemServerHook(private val module: XposedModule) {
                 .setPriority(XposedInterface.PRIORITY_HIGHEST)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept { chain ->
-                    val record = chain.args.firstOrNull()
-                    val packageName = record?.let(::activityPackageName)
-                    val targetUid = record?.let(::activityUid)
-                    if (record == null || packageName.isNullOrBlank() || targetUid == null) {
+                    val denied = runCatching {
+                        val record = chain.args.firstOrNull()
+                        val packageName = record?.let(::activityPackageName)
+                        val targetUid = record?.let(::activityUid)
+                        if (record == null || packageName.isNullOrBlank() || targetUid == null) {
+                            false
+                        } else {
+                            val userId = readIntField(record, "mUserId") ?: userIdFromUid(targetUid)
+                            val callerUid = readIntField(record, "launchedFromUid")
+                                ?: readIntField(record, "mLaunchedFromUid")
+                            val callerPackage = readStringField(record, "launchedFromPackage")
+                                ?: readStringField(record, "mLaunchedFromPackage")
+                            val cfg = currentFeatureConfig(context)
+                            if (!cfg.backgroundStartEnabled || callerUid == null ||
+                                (callerUid < 10_000 && callerUid != 0 && callerUid != 2000) ||
+                                isHomeCaller(context, callerUid)
+                            ) {
+                                false
+                            } else {
+                                val callerPackages = context.packageManager.getPackagesForUid(callerUid)?.toSet().orEmpty() +
+                                    listOfNotNull(callerPackage)
+                                val running = context.getSystemService(ActivityManager::class.java)
+                                    ?.runningAppProcesses.orEmpty()
+                                val process = running.firstOrNull { row ->
+                                    row.uid == targetUid && packageName in row.pkgList.orEmpty()
+                                }
+                                val blocked = FeaturePolicyEngine.shouldBlockBackgroundStart(
+                                    cfg,
+                                    FeaturePolicyEngine.StartRequest(
+                                        target = PackageUser(packageName, userId),
+                                        callerUid = callerUid,
+                                        callerPackage = callerPackage ?: callerPackages.firstOrNull(),
+                                        callerPackages = callerPackages,
+                                        targetUid = targetUid,
+                                        targetIsSystemOrCritical = isSystemOrCritical(context, targetUid, packageName),
+                                        isExplicitUserLaunch = false,
+                                        isSystemCaller = callerUid < 10_000 && callerUid != 0 && callerUid != 2000,
+                                        targetIsForeground = process?.importance?.let {
+                                            it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+                                        } == true,
+                                        targetProcessRunning = process != null,
+                                        targetHasAccessibilityService = hasEnabledAccessibilityService(context, packageName, userId),
+                                        isDefaultIme = isDefaultInputMethod(context, packageName, userId),
+                                        isDefaultSmsApp = isDefaultSmsApplication(context, packageName, userId),
+                                        targetInSmartStandby = cfg.smartStandbyEnabled &&
+                                            cfg.standbyBlockServiceRestart &&
+                                            "$userId:$packageName" in standbyBlockedPackages
+                                    )
+                                )
+                                if (!blocked) markAllowedProcessStart(packageName, userId)
+                                blocked
+                            }
+                        }
+                    }.onFailure {
+                        log(Log.WARN, "ActivityStarter background-start decision failed open: " + it)
+                    }.getOrDefault(false)
+
+                    if (!denied) {
                         chain.proceed()
                     } else {
-                        val userId = readIntField(record, "mUserId") ?: userIdFromUid(targetUid)
-                        val callerUid = readIntField(record, "launchedFromUid")
-                            ?: readIntField(record, "mLaunchedFromUid")
-                        val callerPackage = readStringField(record, "launchedFromPackage")
-                            ?: readStringField(record, "mLaunchedFromPackage")
-                        val cfg = currentFeatureConfig(context)
-                        if (!cfg.backgroundStartEnabled || callerUid == null ||
-                            (callerUid < 10_000 && callerUid != 0 && callerUid != 2000) ||
-                            isHomeCaller(context, callerUid)
-                        ) {
+                        val aborted = runCatching {
+                            ActivityManager::class.java.getDeclaredField("START_ABORTED")
+                                .apply { isAccessible = true }.getInt(null)
+                        }.getOrNull()
+                        if (aborted == null) {
+                            log(Log.WARN, "START_ABORTED is unavailable; activity start passed through")
                             chain.proceed()
                         } else {
-                            val callerPackages = context.packageManager.getPackagesForUid(callerUid)?.toSet().orEmpty() +
-                                listOfNotNull(callerPackage)
-                            val running = context.getSystemService(ActivityManager::class.java)
-                                ?.runningAppProcesses.orEmpty()
-                            val process = running.firstOrNull { row ->
-                                row.uid == targetUid && packageName in row.pkgList.orEmpty()
-                            }
-                            val denied = FeaturePolicyEngine.shouldBlockBackgroundStart(
-                                cfg,
-                                FeaturePolicyEngine.StartRequest(
-                                    target = PackageUser(packageName, userId),
-                                    callerUid = callerUid,
-                                    callerPackage = callerPackage ?: callerPackages.firstOrNull(),
-                                    callerPackages = callerPackages,
-                                    targetUid = targetUid,
-                                    targetIsSystemOrCritical = isSystemOrCritical(context, targetUid, packageName),
-                                    isExplicitUserLaunch = false,
-                                    isSystemCaller = callerUid < 10_000 && callerUid != 0 && callerUid != 2000,
-                                    targetIsForeground = process?.importance?.let {
-                                        it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
-                                    } == true,
-                                    targetProcessRunning = process != null,
-                                    targetHasAccessibilityService = hasEnabledAccessibilityService(context, packageName, userId),
-                                    isDefaultIme = isDefaultInputMethod(context, packageName, userId),
-                                    isDefaultSmsApp = isDefaultSmsApplication(context, packageName, userId),
-                                    targetInSmartStandby = cfg.smartStandbyEnabled &&
-                                        cfg.standbyBlockServiceRestart &&
-                                        "$userId:$packageName" in standbyBlockedPackages
-                                )
-                            )
-                            if (denied) {
-                                log(Log.INFO, "Blocked background ActivityStarter target: caller=$callerUid target=$userId:$packageName")
-                                val aborted = runCatching {
-                                    ActivityManager::class.java.getDeclaredField("START_ABORTED")
-                                        .apply { isAccessible = true }.getInt(null)
-                                }.getOrNull()
-                                if (aborted == null) {
-                                    log(Log.WARN, "START_ABORTED is unavailable; activity start passed through")
-                                    chain.proceed()
-                                } else {
-                                    aborted
-                                }
-                            } else {
-                                markAllowedProcessStart(packageName, userId)
-                                chain.proceed()
-                            }
+                            log(Log.INFO, "Blocked background ActivityStarter target")
+                            aborted
                         }
                     }
                 }
