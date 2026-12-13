@@ -84,6 +84,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     @Volatile private var lastInstallFailureMessage: String? = null
     @Volatile private var featureConfigLoaded = false
     @Volatile private var platformCompatHookInstalled = false
+    private val platformCompatHookInstallLock = Any()
     private var systemApps: Set<String> = emptySet()
 
     private val startupScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1950,38 +1951,38 @@ internal class SystemServerHook(private val module: XposedModule) {
     }
 
     private fun installPlatformCompatHook(loader: ClassLoader, context: Context) {
-        if (!currentConfig(context).forceMountData) {
-            platformCompatHookInstalled.set(false)
-            return
-        }
-        runCatching {
-            val compat = loader.loadClass("com.android.server.compat.PlatformCompat")
-            val method = compat.declaredMethods.firstOrNull {
-                it.name == "isChangeEnabled" && it.parameterTypes.size >= 2 &&
-                    it.parameterTypes[0] == Long::class.javaPrimitiveType &&
-                    ApplicationInfo::class.java.isAssignableFrom(it.parameterTypes[1])
-            } ?: return
-            method.isAccessible = true
-            module.hook(method)
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .intercept { chain ->
-                    val forceEnabled = runCatching {
-                        val cfg = currentConfig(context)
-                        val changeId = (chain.getArg(0) as Number).toLong()
-                        val appInfo = chain.getArg(1) as? ApplicationInfo
-                        cfg.forceMountData &&
-                            changeId == APP_DATA_ISOLATION_CHANGE_ID &&
-                            appInfo != null &&
-                            packagesForUid(null, appInfo.uid).any { it in cfg.scope.keys } &&
-                            readSystemProperty(APP_DATA_ISOLATION_PROPERTY, true)
-                    }.onFailure {
-                        log(Log.ERROR, "PlatformCompat hook decision failed open: $it")
-                    }.getOrDefault(false)
-                    if (forceEnabled) true else chain.proceed()
-                }
-        }.onFailure {
-            log(Log.WARN, "PlatformCompat hook unavailable: $it")
-            throw it
+        if (!currentConfig(context).forceMountData || platformCompatHookInstalled) return
+        synchronized(platformCompatHookInstallLock) {
+            if (!currentConfig(context).forceMountData || platformCompatHookInstalled) return
+            runCatching {
+                val compat = loader.loadClass("com.android.server.compat.PlatformCompat")
+                val method = compat.declaredMethods.firstOrNull {
+                    it.name == "isChangeEnabled" && it.parameterTypes.size >= 2 &&
+                        it.parameterTypes[0] == Long::class.javaPrimitiveType &&
+                        ApplicationInfo::class.java.isAssignableFrom(it.parameterTypes[1])
+                } ?: return@runCatching
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val forceEnabled = runCatching {
+                            val cfg = currentConfig(context)
+                            val changeId = (chain.getArg(0) as Number).toLong()
+                            val appInfo = chain.getArg(1) as? ApplicationInfo
+                            cfg.forceMountData &&
+                                changeId == APP_DATA_ISOLATION_CHANGE_ID &&
+                                appInfo != null &&
+                                packagesForUid(null, appInfo.uid).any { it in cfg.scope.keys } &&
+                                readSystemProperty(APP_DATA_ISOLATION_PROPERTY, true)
+                        }.onFailure {
+                            log(Log.ERROR, "PlatformCompat hook decision failed open: $it")
+                        }.getOrDefault(false)
+                        if (forceEnabled) true else chain.proceed()
+                    }
+                platformCompatHookInstalled = true
+            }.onFailure {
+                log(Log.WARN, "PlatformCompat hook unavailable: $it")
+            }
         }
     }
 
@@ -3790,15 +3791,11 @@ internal class SystemServerHook(private val module: XposedModule) {
             config.set(next)
             configLoaded = true
             if (next.forceMountData) {
-                val loader = systemServerClassLoader
-                if (loader != null && !platformCompatHookInstalled.compareAndSet(false, true)) {
-                    // already installed
-                } else if (loader != null) {
+                systemServerClassLoader?.let { loader ->
                     installPlatformCompatHook(loader, context)
                 }
             }
         }.onFailure {
-            platformCompatHookInstalled.set(false)
             log(Log.WARN, "Configuration read failed; will retry: $it")
         }
     }
