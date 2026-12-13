@@ -54,8 +54,9 @@ internal class AppProcessHooks(
         runCatching {
             val sensorManager = loader.loadClass("android.hardware.SensorManager")
             val sensorListener = loader.loadClass("android.hardware.SensorEventListener")
+            val legacySensorListener = loader.loadClass("android.hardware.SensorListener")
             val triggerListener = loader.loadClass("android.hardware.TriggerEventListener")
-            val methods = generateSequence(sensorManager as Class<*>?) { it.superclass }
+            val managerMethods = generateSequence(sensorManager as Class<*>?) { it.superclass }
                 .flatMap { it.declaredMethods.asSequence() }
                 .filterNot { java.lang.reflect.Modifier.isAbstract(it.modifiers) ||
                     java.lang.reflect.Modifier.isStatic(it.modifiers) }
@@ -65,7 +66,7 @@ internal class AppProcessHooks(
                     when (method.name) {
                         "registerListener" ->
                             method.returnType == Boolean::class.javaPrimitiveType &&
-                                p.firstOrNull() == sensorListener
+                                p.firstOrNull() in setOf(sensorListener, legacySensorListener)
                         "requestTriggerSensor" ->
                             method.returnType == Boolean::class.javaPrimitiveType &&
                                 p.firstOrNull() == triggerListener
@@ -73,15 +74,15 @@ internal class AppProcessHooks(
                             method.returnType.name == "android.hardware.Sensor"
                         "getSensorList", "getDynamicSensorList" ->
                             java.util.List::class.java.isAssignableFrom(method.returnType)
-                        "configureDirectChannel" ->
-                            method.returnType == Int::class.javaPrimitiveType
+                        "getSensors" -> method.returnType == Int::class.javaPrimitiveType
                         else -> false
                     }
                 }.toList()
-            if (methods.none { it.name == "registerListener" }) {
+            if (managerMethods.none { it.name == "registerListener" }) {
                 error("SensorManager.registerListener methods unavailable")
             }
-            methods.forEach { method ->
+            var hooked = 0
+            managerMethods.forEach { method ->
                 method.isAccessible = true
                 module.hook(method)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -90,12 +91,27 @@ internal class AppProcessHooks(
                             "registerListener", "requestTriggerSensor" -> false
                             "getDefaultSensor" -> null
                             "getSensorList", "getDynamicSensorList" -> emptyList<Any>()
-                            "configureDirectChannel" -> 0
+                            "getSensors" -> 0
                             else -> chain.proceed()
                         }
                     }
+                hooked++
             }
-            log(Log.INFO, "Sensor access blocked for $packageName; hooked ${methods.size} SensorManager methods")
+            val directChannel = loader.loadClass("android.hardware.SensorDirectChannel")
+            val configure = directChannel.declaredMethods.firstOrNull {
+                it.name == "configure" && it.returnType == Int::class.javaPrimitiveType &&
+                    it.parameterTypes.size == 2 &&
+                    it.parameterTypes[0].name == "android.hardware.Sensor" &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType
+            }
+            if (configure != null) {
+                configure.isAccessible = true
+                module.hook(configure)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { 0 }
+                hooked++
+            }
+            log(Log.INFO, "Sensor access blocked for $packageName; hooked $hooked SensorManager/direct-channel methods")
         }.onFailure { log(Log.WARN, "Sensor blocking hooks unavailable for $packageName: $it") }
     }
 
