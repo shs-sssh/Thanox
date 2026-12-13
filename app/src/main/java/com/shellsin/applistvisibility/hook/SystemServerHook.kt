@@ -50,7 +50,10 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val filterCount = AtomicInteger(0)
     private val manualCleanupRequestScheduled = AtomicLong(0L)
     private val visibilityUidPackages = ConcurrentHashMap<Int, Array<String>>()
+    private val visibilityHiddenTargets = ConcurrentHashMap<String, String>()
     private val packageLookupMethods = ConcurrentHashMap<Class<*>, Method>()
+    private val packageManagerServiceRef = AtomicReference<Any?>()
+    private val packageManagerPackagesLookupMethods = ConcurrentHashMap<Class<*>, Method>()
     private val packageNameGetters = ConcurrentHashMap<Class<*>, Method>()
     private val packageNameFields = ConcurrentHashMap<Class<*>, Field>()
     private val visibilityHookActive = ThreadLocal<Boolean>()
@@ -155,10 +158,12 @@ internal class SystemServerHook(private val module: XposedModule) {
         reloadFeatureConfig(context)
         val installers = listOf<Pair<String, () -> Unit>>(
             "app-list visibility" to { installPackageVisibilityHook(loader, context) },
-            // Android 17 routes normal package visibility checks through AppsFilter.
-            // Avoid duplicate ComputerEngine, UsageStats and auxiliary-service hooks:
-            // they repeat the same filtering work on PackageManager paths and add
-            // unnecessary latency to app queries and package uninstall operations.
+            // HMA-OSS does not rely on AppsFilter alone. Keep its ComputerEngine,
+            // UsageStats and auxiliary query paths as well, with per-UID fast paths
+            // and a local IPackageManager UID cache to avoid repeated Binder lookups.
+            "HMA PackageManager query visibility" to { installPackageManagerQueryHooks(loader, context) },
+            "HMA UsageStats visibility" to { installUsageStatsVisibilityHooks(loader, context) },
+            "HMA auxiliary visibility" to { installAuxiliaryVisibilityHooks(loader, context) },
             "background start" to { installBackgroundStartHooks(loader, context) },
             "smart standby service restart" to { installStandbyServiceRestartHook(loader, context) },
             "task removal" to { installTaskRemovalHook(loader, context) },
@@ -287,6 +292,14 @@ internal class SystemServerHook(private val module: XposedModule) {
                 if (intent.action == Intent.ACTION_PACKAGE_REMOVED &&
                     intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
                 ) return
+                if (intent.action == Intent.ACTION_PACKAGE_ADDED ||
+                    intent.action == Intent.ACTION_PACKAGE_REMOVED
+                ) {
+                    // A shared UID may gain or lose a package. Invalidate the HMA-style
+                    // UID -> package cache and positive UID/target hide decisions.
+                    visibilityUidPackages.clear()
+                    visibilityHiddenTargets.clear()
+                }
                 scheduleInstalledAppsSnapshotRefresh(context)
             }
         }
@@ -757,9 +770,10 @@ internal class SystemServerHook(private val module: XposedModule) {
             val settingPackages = packageNamesFromSetting(callingSetting)
             if (settingPackages.isNotEmpty()) return settingPackages
         }
-        // Never fall back to PackageManager from AppsFilter.shouldFilterApplication:
-        // that query re-enters PackageManager and can recursively invoke this hook.
-        return visibilityUidPackages[uid] ?: emptyArray()
+        // HMA resolves caller packages from the local IPackageManager service and
+        // caches them by UID. This is a dedicated PMS lookup, not a PackageManager
+        // public query, so it does not recurse through AppsFilter.
+        return visibilityUidPackages[uid] ?: getPackagesForUidLocal(uid)
     }
 
     private fun packageNamesFromSetting(setting: Any): Array<String> {
@@ -888,6 +902,25 @@ internal class SystemServerHook(private val module: XposedModule) {
                 p[3] == Int::class.javaPrimitiveType
         } ?: error("ComputerEngine.getApplicationInfoInternal(String,long,int,int) unavailable")
         hookSinglePackageQuery(applicationInfo, "getApplicationInfoInternal", context, 0, 2, 3)
+
+        // Match HMA-OSS PmsHookTarget33's API 33+ vendor branch.
+        val samsung = android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+        val vendorPackageMethod = if (samsung) {
+            methods.firstOrNull { method ->
+                method.name == "generatePackageInfo" && method.parameterTypes.size >= 2
+            }?.let { method ->
+                hookPackageSettingQuery(method, "ComputerEngine.generatePackageInfo", context, 1, true)
+            }
+        } else {
+            methods.firstOrNull { method ->
+                method.name == "addPackageHoldingPermissions" && method.parameterTypes.size >= 3
+            }?.let { method ->
+                hookPackageSettingQuery(method, "ComputerEngine.addPackageHoldingPermissions", context, 2, false)
+            }
+        }
+        if (vendorPackageMethod == null) {
+            log(Log.WARN, "HMA vendor package query hook unavailable for samsung=$samsung")
+        }
 
         val installedApplicationMethods = methods.filter { method ->
             val p = method.parameterTypes
@@ -1047,6 +1080,42 @@ internal class SystemServerHook(private val module: XposedModule) {
             }
         visibilityHookedMethods += name
         log(Log.INFO, "Hooked visibility query: $name")
+    }
+
+    private fun hookPackageSettingQuery(
+        method: Method,
+        name: String,
+        context: Context,
+        packageSettingArgIndex: Int,
+        filterAfterOriginal: Boolean
+    ) {
+        val hookKey = "$name:${method.toGenericString()}"
+        if (hookKey in visibilityHookedMethods) return
+        method.isAccessible = true
+        module.hook(method)
+            .setPriority(XposedInterface.PRIORITY_HIGHEST)
+            .setExceptionMode(ExceptionMode.PROTECTIVE)
+            .intercept { chain ->
+                val uid = Binder.getCallingUid()
+                val target = packageNameOf(chain.args.getOrNull(packageSettingArgIndex))
+                val caller = if (target != null && uid != SYSTEM_UID) {
+                    hiddenCallerForUid(uid, target, userIdFromUid(uid), context)
+                } else null
+                if (filterAfterOriginal) {
+                    val result = chain.proceed()
+                    if (caller != null && target != null) {
+                        onFiltered(context, caller, target, config.get().detailLog)
+                        null
+                    } else result
+                } else if (caller != null && target != null) {
+                    onFiltered(context, caller, target, config.get().detailLog)
+                    null
+                } else {
+                    chain.proceed()
+                }
+            }
+        visibilityHookedMethods += hookKey
+        log(Log.INFO, "Hooked HMA package-setting query: $name")
     }
 
     private fun hookPackageListQuery(
@@ -1433,22 +1502,70 @@ internal class SystemServerHook(private val module: XposedModule) {
         context: Context
     ): String? {
         if (callingUid == SYSTEM_UID || target.isBlank()) return null
+        val cacheKey = "$callingUid:$targetUserId:$target"
+        visibilityHiddenTargets[cacheKey]?.let { return it }
         val callers = visibilityPackagesForUid(callingUid, context)
         if (callers.isEmpty()) return null
         val cfg = config.get()
         val callerUserId = userIdFromUid(callingUid)
-        return callers.firstOrNull { caller ->
+        val hiddenCaller = callers.firstOrNull { caller ->
             VisibilityConfigCodec.shouldHide(
                 cfg, caller, target, systemApps, callerUserId, targetUserId
             )
         }
+        if (hiddenCaller != null) {
+            if (visibilityHiddenTargets.size >= 4096) visibilityHiddenTargets.clear()
+            visibilityHiddenTargets.putIfAbsent(cacheKey, hiddenCaller)
+        }
+        return hiddenCaller
     }
 
     private fun visibilityPackagesForUid(uid: Int, context: Context): Array<String> {
         if (uid == SYSTEM_UID || uid < 0) return emptyArray()
-        return visibilityUidPackages.computeIfAbsent(uid) {
-            packagesForUid(null, uid)
-        }
+        visibilityUidPackages[uid]?.let { return it }
+        val loaded = getPackagesForUidLocal(uid)
+        if (loaded.isEmpty()) return loaded
+        return visibilityUidPackages.putIfAbsent(uid, loaded) ?: loaded
+    }
+
+    private fun getPackagesForUidLocal(callingUid: Int): Array<String> {
+        if (callingUid == SYSTEM_UID || callingUid < 0) return emptyArray()
+        val loader = systemServerClassLoader ?: return emptyArray()
+        val service = packageManagerServiceRef.get() ?: run {
+            val resolved = runCatching {
+                val serviceManager = Class.forName("android.os.ServiceManager", false, loader)
+                val binder = serviceManager.getDeclaredMethod("getService", String::class.java)
+                    .invoke(null, "package") as? android.os.IBinder ?: return@runCatching null
+                val stub = loader.loadClass("android.content.pm.IPackageManager\$Stub")
+                val asInterface = stub.getDeclaredMethod("asInterface", android.os.IBinder::class.java)
+                    .apply { isAccessible = true }
+                asInterface.invoke(null, binder)
+            }.getOrNull() ?: return emptyArray()
+            packageManagerServiceRef.compareAndSet(null, resolved)
+            packageManagerServiceRef.get()
+        } ?: return emptyArray()
+
+        val method = packageManagerPackagesLookupMethods[service.javaClass] ?: run {
+            val found = generateSequence(service.javaClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull {
+                    it.name == "getPackagesForUid" &&
+                        it.parameterTypes.size == 1 &&
+                        it.parameterTypes[0] == Int::class.javaPrimitiveType
+                }?.takeIf { runCatching { it.isAccessible = true }.isSuccess }
+            if (found != null) packageManagerPackagesLookupMethods.putIfAbsent(service.javaClass, found)
+            found
+        } ?: return emptyArray()
+
+        return runCatching {
+            val identity = Binder.clearCallingIdentity()
+            try {
+                @Suppress("UNCHECKED_CAST")
+                method.invoke(service, callingUid) as? Array<String> ?: emptyArray()
+            } finally {
+                Binder.restoreCallingIdentity(identity)
+            }
+        }.getOrDefault(emptyArray())
     }
 
     private fun installUsageStatsVisibilityHooks(loader: ClassLoader, context: Context) {
@@ -3846,6 +3963,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             val next = VisibilityConfigCodec.decode(result?.getString("json"))
             config.set(next)
             configLoaded = true
+            visibilityHiddenTargets.clear()
             if (next.forceMountData) {
                 systemServerClassLoader?.let { loader ->
                     installPlatformCompatHook(loader, context)
