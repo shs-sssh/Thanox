@@ -295,6 +295,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 .distinctBy { it.toGenericString() }
                 .toList()
             if (methods.isEmpty()) return false
+            var hookedMethods = 0
             methods.forEach { method ->
                 val stringArgs = method.parameterTypes.indices.filter {
                     method.parameterTypes[it] == String::class.java
@@ -303,20 +304,25 @@ internal class SystemServerHook(private val module: XposedModule) {
                     android.os.Bundle::class.java.isAssignableFrom(it)
                 }
                 if (stringArgs.size < 2 || bundleIndex < 0) return@forEach
-                method.isAccessible = true
-                module.hook(method)
-                    .setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .intercept { chain ->
-                        val args = chain.args
-                        val action = args.getOrNull(stringArgs[0]) as? String
-                        val packageName = args.getOrNull(stringArgs[1]) as? String
-                        val extras = args.getOrNull(bundleIndex) as? android.os.Bundle
-                        invalidateVisibilityPackagesForEvent(action, extras, context)
-                        chain.proceed()
-                    }
-                log(Log.INFO, "Hooked HMA BroadcastHelper package event: ${method.toGenericString()}")
+                runCatching {
+                    method.isAccessible = true
+                    module.hook(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .intercept { chain ->
+                            val args = chain.args
+                            val action = args.getOrNull(stringArgs[0]) as? String
+                            val extras = args.getOrNull(bundleIndex) as? android.os.Bundle
+                            invalidateVisibilityPackagesForEvent(action, extras, context)
+                            chain.proceed()
+                        }
+                }.onSuccess {
+                    hookedMethods++
+                    log(Log.INFO, "Hooked HMA BroadcastHelper package event: ${method.toGenericString()}")
+                }.onFailure {
+                    log(Log.WARN, "Unable to hook BroadcastHelper package event: $it")
+                }
             }
-            return methods.isNotEmpty()
+            return hookedMethods > 0
         }
 
         fun installPackageMonitorFallback(): Boolean {
@@ -332,26 +338,33 @@ internal class SystemServerHook(private val module: XposedModule) {
                 .distinctBy { it.toGenericString() }
                 .toList()
             if (methods.isEmpty()) return false
+            var hookedMethods = 0
             methods.forEach { method ->
                 val intentIndex = method.parameterTypes.indexOfFirst {
                     Intent::class.java.isAssignableFrom(it)
                 }
                 if (intentIndex < 0) return@forEach
-                method.isAccessible = true
-                module.hook(method)
-                    .setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .intercept { chain ->
-                        val intent = chain.args.getOrNull(intentIndex) as? Intent
-                        invalidateVisibilityPackagesForEvent(
-                            intent?.action,
-                            intent?.extras,
-                            context
-                        )
-                        chain.proceed()
-                    }
-                log(Log.INFO, "Hooked HMA PackageMonitor fallback: ${method.toGenericString()}")
+                runCatching {
+                    method.isAccessible = true
+                    module.hook(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .intercept { chain ->
+                            val intent = chain.args.getOrNull(intentIndex) as? Intent
+                            invalidateVisibilityPackagesForEvent(
+                                intent?.action,
+                                intent?.extras,
+                                context
+                            )
+                            chain.proceed()
+                        }
+                }.onSuccess {
+                    hookedMethods++
+                    log(Log.INFO, "Hooked HMA PackageMonitor fallback: ${method.toGenericString()}")
+                }.onFailure {
+                    log(Log.WARN, "Unable to hook PackageMonitor fallback: $it")
+                }
             }
-            return methods.isNotEmpty()
+            return hookedMethods > 0
         }
 
         val installed = if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -365,6 +378,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 .filter { it.name == "sendPackageBroadcast" }
                 .distinctBy { it.toGenericString() }
                 .toList()
+            var hookedMethods = 0
             methods.forEach { method ->
                 val strings = method.parameterTypes.indices.filter {
                     method.parameterTypes[it] == String::class.java
@@ -373,20 +387,26 @@ internal class SystemServerHook(private val module: XposedModule) {
                     android.os.Bundle::class.java.isAssignableFrom(it)
                 }
                 if (strings.size < 2 || bundleIndex < 0) return@forEach
-                method.isAccessible = true
-                module.hook(method)
-                    .setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .intercept { chain ->
-                        val args = chain.args
-                        invalidateVisibilityPackagesForEvent(
-                            args.getOrNull(strings[0]) as? String,
-                            args.getOrNull(bundleIndex) as? android.os.Bundle,
-                            context
-                        )
-                        chain.proceed()
-                    }
+                runCatching {
+                    method.isAccessible = true
+                    module.hook(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .intercept { chain ->
+                            val args = chain.args
+                            invalidateVisibilityPackagesForEvent(
+                                args.getOrNull(strings[0]) as? String,
+                                args.getOrNull(bundleIndex) as? android.os.Bundle,
+                                context
+                            )
+                            chain.proceed()
+                        }
+                }.onSuccess {
+                    hookedMethods++
+                }.onFailure {
+                    log(Log.WARN, "Unable to hook PackageManagerService package event: $it")
+                }
             }
-            methods.isNotEmpty()
+            hookedMethods > 0
         }
         check(installed) { "HMA package lifecycle event hook unavailable" }
     }
