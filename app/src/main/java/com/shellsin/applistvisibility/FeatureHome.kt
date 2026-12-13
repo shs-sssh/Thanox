@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -59,6 +60,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -224,6 +227,29 @@ internal fun ThanoxHome() {
 private fun HomeMenu(onSelect: (FeatureEntry) -> Unit) {
     val context = LocalContext.current
     var accelerateMessage by remember { mutableStateOf("") }
+    var requestedCleanupId by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(requestedCleanupId) {
+        val targetId = requestedCleanupId
+        if (targetId <= 0L) return@LaunchedEffect
+        repeat(40) {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.call(
+                        ConfigStore.CONFIG_URI, "getCleanupStatus", null, null
+                    )
+                }.getOrNull()
+            }
+            if (result != null && result.getLong("requestId", 0L) >= targetId) {
+                accelerateMessage = result.getString("message").orEmpty()
+                    .ifBlank { "一键清理已执行" }
+                return@LaunchedEffect
+            }
+            delay(500L)
+        }
+        accelerateMessage = "请求已提交，但 system_server 尚未返回执行结果；请检查 Hook 状态。"
+    }
+
     Scaffold(
         topBar = {
             LargeTopAppBar(
@@ -252,18 +278,18 @@ private fun HomeMenu(onSelect: (FeatureEntry) -> Unit) {
                 onClick = {
                     runCatching {
                         val current = ThanoxFeatureConfigStore.load(context)
-                        check(current.backgroundRunningEnabled) { "请先开启后台运行总开关" }
+                        val requestId = maxOf(
+                            System.currentTimeMillis(),
+                            current.manualCleanupRequestId + 1L
+                        )
                         ThanoxFeatureConfigStore.save(
                             context,
-                            current.copy(manualCleanupRequestId = maxOf(
-                                System.currentTimeMillis(),
-                                current.manualCleanupRequestId + 1L
-                            ))
+                            current.copy(manualCleanupRequestId = requestId)
                         )
-                    }.onSuccess {
-                        accelerateMessage = "已提交一键加速清理"
+                        requestedCleanupId = requestId
+                        accelerateMessage = "已提交一键清理，正在等待 system_server 执行…"
                     }.onFailure {
-                        accelerateMessage = it.message ?: "清理请求失败"
+                        accelerateMessage = it.message ?: "清理请求提交失败"
                     }
                 },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
@@ -320,13 +346,26 @@ private fun HomeStatusBadge() {
 private fun FeatureStatusCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var serviceConnected by remember { mutableStateOf(ThanoxRemoteConfig.isConnected()) }
+    var serviceCheckFinished by remember { mutableStateOf(ThanoxRemoteConfig.isConnected()) }
     var systemServerHook by remember { mutableStateOf(ConfigStore.isHookActive(context)) }
     var filteredCount by remember { mutableStateOf(ConfigStore.filterCount(context)) }
     var statusMessage by remember { mutableStateOf(ConfigStore.hookStatusMessage(context)) }
 
+    DisposableEffect(Unit) {
+        val removeListener = ThanoxRemoteConfig.addConnectionListener { connected ->
+            serviceConnected = connected
+            if (connected) serviceCheckFinished = true
+        }
+        onDispose { removeListener() }
+    }
+
+    LaunchedEffect(Unit) {
+        delay(8_000L)
+        serviceCheckFinished = true
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
-            serviceConnected = ThanoxRemoteConfig.isConnected()
             systemServerHook = ConfigStore.isHookActive(context)
             filteredCount = ConfigStore.filterCount(context)
             statusMessage = ConfigStore.hookStatusMessage(context)
@@ -356,7 +395,11 @@ private fun FeatureStatusCard(modifier: Modifier = Modifier) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusLine("LSPosed", if (serviceConnected) "已连接" else "未连接")
+                StatusLine("LSPosed", when {
+                    serviceConnected -> "已连接"
+                    serviceCheckFinished -> "未连接"
+                    else -> "连接中…"
+                })
                 StatusLine("system_server", if (systemServerHook) "已加载" else "未确认")
             }
             Text("应用列表过滤：$filteredCount 次", style = MaterialTheme.typography.bodySmall)
