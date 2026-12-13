@@ -64,9 +64,16 @@ class FeaturePolicyEngineTest {
         assertFalse(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
             config.copy(backgroundStartBlocked = emptySet()), app, true, false
         ))
+        val standbyConfig = config.copy(
+            smartStandbyEnabled = true,
+            standbyBlockServiceRestart = true,
+            smartStandbyPackages = setOf(app.key)
+        )
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
+            standbyConfig, app, true, false
+        ))
         assertTrue(FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
-            config.copy(smartStandbyEnabled = true, standbyBlockServiceRestart = true, smartStandbyPackages = setOf(app.key)),
-            app, true, false
+            standbyConfig, app, true, false, isServiceStart = true
         ))
     }
 
