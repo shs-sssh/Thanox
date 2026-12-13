@@ -25,14 +25,6 @@ class VisibilityModule : XposedModule() {
         val pkg = param.packageName
         if (pkg == "com.shellsin.applistvisibility") return
 
-        if (pkg == "android" || pkg == "com.android.intentresolver") {
-            runCatching {
-                ResolverActivityVisibilityHook(this).install(param.defaultClassLoader)
-            }.onFailure {
-                log(Log.ERROR, TAG, "Unable to initialize ResolverActivity app-list filtering in $pkg", it)
-            }
-        }
-
         runCatching {
             val json = getRemotePreferences("thanox").getString("feature_config", null)
             val config = ThanoxFeatureConfigCodec.decode(json)
