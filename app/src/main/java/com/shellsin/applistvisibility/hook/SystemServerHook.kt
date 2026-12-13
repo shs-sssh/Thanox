@@ -2233,12 +2233,14 @@ internal class SystemServerHook(private val module: XposedModule) {
                                             process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
                                     }
                                 val hostingRecord = chain.args.getOrNull(4)
-                                val hostingType = runCatching {
-                                    val getter = hostingRecord?.javaClass?.methods?.firstOrNull {
-                                        it.name == "getType" && it.parameterTypes.isEmpty()
-                                    }
-                                    getter?.invoke(hostingRecord) as? String
-                                }.getOrNull() ?: readStringField(hostingRecord, "mHostingType")
+                                val hostingType = hostingRecord?.let { record ->
+                                    runCatching {
+                                        val getter = record.javaClass.methods.firstOrNull {
+                                            it.name == "getType" && it.parameterTypes.isEmpty()
+                                        }
+                                        getter?.invoke(record) as? String
+                                    }.getOrNull() ?: readStringField(record, "mHostingType")
+                                }
                                 val priorDecisionAllowed = consumeAllowedProcessStart(info.packageName, userId)
                                 !priorDecisionAllowed && FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
                                     currentFeatureConfig(context),
