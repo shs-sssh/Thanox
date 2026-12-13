@@ -81,6 +81,22 @@ class FeaturePolicyEngineTest {
         ))
     }
 
+    @Test fun systemServerCallersAreExemptFromBackgroundStartRules() {
+        val config = ThanoxFeatureConfig(
+            backgroundStartEnabled = true,
+            backgroundStartBlocked = setOf(app.key)
+        )
+        val request = FeaturePolicyEngine.StartRequest(
+            target = app,
+            callerUid = 1000,
+            callerPackage = "android",
+            callerPackages = setOf("android"),
+            targetUid = app.userId * 100_000 + 10_001,
+            isSystemCaller = true
+        )
+        assertFalse(FeaturePolicyEngine.shouldBlockBackgroundStart(config, request))
+    }
+
     @Test fun backgroundStartDefaultsToAllowAndUsesTargetBlockList() {
         val config = ThanoxFeatureConfig(backgroundStartEnabled = true, backgroundStartBlocked = setOf(app.key))
         val request = FeaturePolicyEngine.StartRequest(
@@ -211,6 +227,10 @@ class FeaturePolicyEngineTest {
             config, PackageUser("example.app", 10), ".SyncService"
         ))
         assertFalse(FeaturePolicyEngine.isStandbyServiceExcepted(config, app, ".OtherService"))
+        assertTrue(FeaturePolicyEngine.hasStandbyServiceExceptions(config, app))
+        assertFalse(FeaturePolicyEngine.hasStandbyServiceExceptions(
+            config, PackageUser("other.app", 0)
+        ))
     }
 
     @Test fun smartStandbyProtectsForegroundServices() {
