@@ -173,6 +173,7 @@ internal class SystemServerHook(private val module: XposedModule) {
             "ActiveServices instance capture" to { installActiveServicesCapture(loader) },
             "smart standby" to { installSmartStandbyHook(loader, context) },
             "archived packages" to { installArchivedPackageHook(loader, context) },
+            "HMA package lifecycle events" to { installHmaPackageEventsHook(loader, context) },
             "visibility config observer" to { registerConfigObserver(context) },
             "feature config observer" to { registerFeatureConfigObserver(context) },
             "installed apps snapshot" to { registerInstalledAppsSnapshotObserver(context) },
@@ -282,6 +283,132 @@ internal class SystemServerHook(private val module: XposedModule) {
             // one full multi-user snapshot rebuild after the package state settles.
             featureWorkerHandler.postDelayed(work, 2_000L)
         }
+    }
+
+    private fun installHmaPackageEventsHook(loader: ClassLoader, context: Context) {
+        fun installBroadcastHelper(): Boolean {
+            val helper = runCatching {
+                loader.loadClass("com.android.server.pm.BroadcastHelper")
+            }.getOrNull() ?: return false
+            val methods = generateSequence(helper as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .filter { it.name == "sendPackageBroadcastAndNotify" }
+                .distinctBy { it.toGenericString() }
+                .toList()
+            if (methods.isEmpty()) return false
+            methods.forEach { method ->
+                val stringArgs = method.parameterTypes.indices.filter {
+                    method.parameterTypes[it] == String::class.java
+                }
+                val bundleIndex = method.parameterTypes.indexOfFirst {
+                    android.os.Bundle::class.java.isAssignableFrom(it)
+                }
+                if (stringArgs.size < 2 || bundleIndex < 0) return@forEach
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val args = chain.args
+                        val action = args.getOrNull(stringArgs[0]) as? String
+                        val packageName = args.getOrNull(stringArgs[1]) as? String
+                        val extras = args.getOrNull(bundleIndex) as? android.os.Bundle
+                        invalidateVisibilityPackagesForEvent(action, extras, context)
+                        chain.proceed()
+                    }
+                log(Log.INFO, "Hooked HMA BroadcastHelper package event: ${method.toGenericString()}")
+            }
+            return methods.isNotEmpty()
+        }
+
+        fun installPackageMonitorFallback(): Boolean {
+            val monitor = runCatching {
+                loader.loadClass("com.android.internal.content.PackageMonitor")
+            }.getOrNull() ?: return false
+            val methods = generateSequence(monitor as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .filter { method ->
+                    method.name == "onReceive" &&
+                        method.parameterTypes.any { Intent::class.java.isAssignableFrom(it) }
+                }
+                .distinctBy { it.toGenericString() }
+                .toList()
+            if (methods.isEmpty()) return false
+            methods.forEach { method ->
+                val intentIndex = method.parameterTypes.indexOfFirst {
+                    Intent::class.java.isAssignableFrom(it)
+                }
+                if (intentIndex < 0) return@forEach
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val intent = chain.args.getOrNull(intentIndex) as? Intent
+                        invalidateVisibilityPackagesForEvent(
+                            intent?.action,
+                            intent?.extras,
+                            context
+                        )
+                        chain.proceed()
+                    }
+                log(Log.INFO, "Hooked HMA PackageMonitor fallback: ${method.toGenericString()}")
+            }
+            return methods.isNotEmpty()
+        }
+
+        val installed = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            installBroadcastHelper() || installPackageMonitorFallback()
+        } else {
+            val pms = runCatching {
+                loader.loadClass("com.android.server.pm.PackageManagerService")
+            }.getOrNull() ?: error("PackageManagerService unavailable")
+            val methods = generateSequence(pms as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .filter { it.name == "sendPackageBroadcast" }
+                .distinctBy { it.toGenericString() }
+                .toList()
+            methods.forEach { method ->
+                val strings = method.parameterTypes.indices.filter {
+                    method.parameterTypes[it] == String::class.java
+                }
+                val bundleIndex = method.parameterTypes.indexOfFirst {
+                    android.os.Bundle::class.java.isAssignableFrom(it)
+                }
+                if (strings.size < 2 || bundleIndex < 0) return@forEach
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val args = chain.args
+                        invalidateVisibilityPackagesForEvent(
+                            args.getOrNull(strings[0]) as? String,
+                            args.getOrNull(bundleIndex) as? android.os.Bundle,
+                            context
+                        )
+                        chain.proceed()
+                    }
+            }
+            methods.isNotEmpty()
+        }
+        check(installed) { "HMA package lifecycle event hook unavailable" }
+    }
+
+    private fun invalidateVisibilityPackagesForEvent(
+        action: String?,
+        extras: android.os.Bundle?,
+        context: Context
+    ) {
+        if (action != Intent.ACTION_PACKAGE_ADDED &&
+            action != Intent.ACTION_PACKAGE_REMOVED
+        ) return
+        if (action == Intent.ACTION_PACKAGE_REMOVED &&
+            extras?.getBoolean(Intent.EXTRA_REPLACING, false) == true
+        ) return
+        // The framework hook sees package events for secondary users and work
+        // profiles as well; the app-process receiver alone is not sufficient.
+        visibilityUidPackages.clear()
+        visibilityHiddenTargets.clear()
+        scheduleInstalledAppsSnapshotRefresh(context)
+        log(Log.DEBUG, "Invalidated HMA UID visibility caches after $action")
     }
 
     private fun registerInstalledAppsSnapshotObserver(context: Context) {
