@@ -73,16 +73,26 @@ object FeaturePolicyEngine {
         target: PackageUser,
         isFromBackground: Boolean,
         targetIsForeground: Boolean,
-        targetIsSystemOrCritical: Boolean = false,
-        isServiceStart: Boolean = false
+        targetIsSystemOrCritical: Boolean = false
     ): Boolean {
         if (!config.backgroundStartEnabled || !isFromBackground || targetIsForeground ||
             targetIsSystemOrCritical
         ) return false
         if (target.key in config.backgroundStartAllowed || target.packageName in config.backgroundStartAllowed) return false
-        if (target.key in config.backgroundStartBlocked || target.packageName in config.backgroundStartBlocked) return true
-        return isServiceStart && config.smartStandbyEnabled && config.standbyBlockServiceRestart &&
-            (target.key in config.smartStandbyPackages || target.packageName in config.smartStandbyPackages)
+        return target.key in config.backgroundStartBlocked ||
+            target.packageName in config.backgroundStartBlocked
+    }
+
+    fun shouldBlockSmartStandbyServiceStart(
+        config: ThanoxFeatureConfig,
+        target: PackageUser,
+        isServiceStart: Boolean
+    ): Boolean {
+        if (!isServiceStart || !config.smartStandbyEnabled || !config.standbyBlockServiceRestart) {
+            return false
+        }
+        return target.key in config.smartStandbyPackages ||
+            target.packageName in config.smartStandbyPackages
     }
 
     fun shouldRunScreenOffCleanup(
