@@ -50,6 +50,9 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val filterCount = AtomicInteger(0)
     private val manualCleanupRequestScheduled = AtomicLong(0L)
     private val visibilityUidPackages = ConcurrentHashMap<Int, Array<String>>()
+    private val packageLookupMethods = ConcurrentHashMap<Class<*>, Method>()
+    private val packageNameGetters = ConcurrentHashMap<Class<*>, Method>()
+    private val packageNameFields = ConcurrentHashMap<Class<*>, Field>()
     private val visibilityHookActive = ThreadLocal<Boolean>()
     private val visibilityHookedMethods = ConcurrentHashMap.newKeySet<String>()
     private val filterCountPublicationPending = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -80,6 +83,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     @Volatile private var cleanupRunnable: Runnable? = null
     @Volatile private var lastInstallFailureMessage: String? = null
     @Volatile private var featureConfigLoaded = false
+    @Volatile private var platformCompatHookInstalled = false
     private var systemApps: Set<String> = emptySet()
 
     private val startupScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -148,9 +152,10 @@ internal class SystemServerHook(private val module: XposedModule) {
         reloadFeatureConfig(context)
         val installers = listOf<Pair<String, () -> Unit>>(
             "app-list visibility" to { installPackageVisibilityHook(loader, context) },
-            "PackageManager direct query filters" to { installPackageManagerQueryHooks(loader, context) },
-            "UsageStats visibility queries" to { installUsageStatsVisibilityHooks(loader, context) },
-            "Auxiliary app visibility queries" to { installAuxiliaryVisibilityHooks(loader, context) },
+            // Android 17 routes normal package visibility checks through AppsFilter.
+            // Avoid duplicate ComputerEngine, UsageStats and auxiliary-service hooks:
+            // they repeat the same filtering work on PackageManager paths and add
+            // unnecessary latency to app queries and package uninstall operations.
             "background start" to { installBackgroundStartHooks(loader, context) },
             "smart standby service restart" to { installStandbyServiceRestartHook(loader, context) },
             "task removal" to { installTaskRemovalHook(loader, context) },
@@ -160,7 +165,6 @@ internal class SystemServerHook(private val module: XposedModule) {
             "ActiveServices instance capture" to { installActiveServicesCapture(loader) },
             "smart standby" to { installSmartStandbyHook(loader, context) },
             "archived packages" to { installArchivedPackageHook(loader, context) },
-            "platform compatibility" to { installPlatformCompatHook(loader, context) },
             "visibility config observer" to { registerConfigObserver(context) },
             "feature config observer" to { registerFeatureConfigObserver(context) },
             "installed apps snapshot" to { registerInstalledAppsSnapshotObserver(context) },
@@ -722,12 +726,15 @@ internal class SystemServerHook(private val module: XposedModule) {
         uid: Int,
         callingSetting: Any? = null
     ): Array<String> {
+        // Android 14+ exposes Computer.getPackagesForUid on the immutable snapshot.
+        // Prefer that indexed lookup; inspecting PackageSetting's object graph on
+        // every AppsFilter call adds repeated reflection to a very hot system path.
+        if (snapshot != null) invokePackagesForUid(snapshot, uid)
+            ?.takeIf { it.isNotEmpty() }?.let { return it }
         if (callingSetting != null) {
             val settingPackages = packageNamesFromSetting(callingSetting)
             if (settingPackages.isNotEmpty()) return settingPackages
         }
-        if (snapshot != null) invokePackagesForUid(snapshot, uid)
-            ?.takeIf { it.isNotEmpty() }?.let { return it }
         // Never fall back to PackageManager from AppsFilter.shouldFilterApplication:
         // that query re-enters PackageManager and can recursively invoke this hook.
         return visibilityUidPackages[uid] ?: emptyArray()
@@ -773,51 +780,56 @@ internal class SystemServerHook(private val module: XposedModule) {
     }
 
     private fun invokePackagesForUid(snapshot: Any, uid: Int): Array<String>? {
-        for (type in generateSequence(snapshot.javaClass) { it.superclass }) {
-            val method = type.declaredMethods.firstOrNull {
-                it.name == "getPackagesForUid" &&
-                    it.parameterTypes.size == 1 &&
-                    it.parameterTypes[0] == Int::class.javaPrimitiveType
-            } ?: continue
-            return runCatching {
-                method.isAccessible = true
-                val identity = Binder.clearCallingIdentity()
-                try {
-                    @Suppress("UNCHECKED_CAST")
-                    method.invoke(snapshot, uid) as? Array<String>
-                } finally {
-                    Binder.restoreCallingIdentity(identity)
-                }
-            }.getOrNull()
-        }
-        return null
+        val snapshotClass = snapshot.javaClass
+        val method = packageLookupMethods[snapshotClass] ?: run {
+            val found = generateSequence(snapshotClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull {
+                    it.name == "getPackagesForUid" &&
+                        it.parameterTypes.size == 1 &&
+                        it.parameterTypes[0] == Int::class.javaPrimitiveType
+                }?.apply { isAccessible = true }
+            if (found != null) packageLookupMethods.putIfAbsent(snapshotClass, found)
+            found
+        } ?: return null
+        return runCatching {
+            val identity = Binder.clearCallingIdentity()
+            try {
+                @Suppress("UNCHECKED_CAST")
+                method.invoke(snapshot, uid) as? Array<String>
+            } finally {
+                Binder.restoreCallingIdentity(identity)
+            }
+        }.getOrNull()
     }
 
     private fun packageNameOf(state: Any?): String? {
         if (state == null) return null
-        for (type in generateSequence(state.javaClass) { it.superclass }) {
-            val method = type.declaredMethods.firstOrNull {
-                it.name == "getPackageName" && it.parameterTypes.isEmpty()
-            }
-            if (method != null) {
-                val value = runCatching {
-                    method.isAccessible = true
-                    method.invoke(state) as? String
-                }.getOrNull()
-                if (!value.isNullOrBlank()) return value
-            }
+        val concreteClass = state.javaClass
+        val getter = packageNameGetters[concreteClass] ?: run {
+            val found = generateSequence(concreteClass as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { it.name == "getPackageName" && it.parameterTypes.isEmpty() }
+                ?.apply { isAccessible = true }
+            if (found != null) packageNameGetters.putIfAbsent(concreteClass, found)
+            found
         }
-        for (fieldName in listOf("mName", "name")) {
-            for (type in generateSequence(state.javaClass) { it.superclass }) {
-                val field: Field = runCatching { type.getDeclaredField(fieldName) }.getOrNull() ?: continue
-                val value = runCatching {
-                    field.isAccessible = true
-                    field.get(state) as? String
-                }.getOrNull()
-                if (!value.isNullOrBlank()) return value
-            }
+        val fromGetter = getter?.let {
+            runCatching { it.invoke(state) as? String }.getOrNull()
         }
-        return null
+        if (!fromGetter.isNullOrBlank()) return fromGetter
+
+        val field = packageNameFields[concreteClass] ?: run {
+            val found = generateSequence(concreteClass as Class<*>?) { it.superclass }
+                .flatMap { type -> listOf("mName", "name").mapNotNull { fieldName ->
+                    runCatching { type.getDeclaredField(fieldName) }.getOrNull()
+                }.asSequence() }
+                .firstOrNull()?.apply { isAccessible = true }
+            if (found != null) packageNameFields.putIfAbsent(concreteClass, found)
+            found
+        }
+        return field?.let { runCatching { it.get(state) as? String }.getOrNull() }
+            ?.takeIf { it.isNotBlank() }
     }
 
     private fun installPackageManagerQueryHooks(loader: ClassLoader, context: Context) {
@@ -1938,6 +1950,10 @@ internal class SystemServerHook(private val module: XposedModule) {
     }
 
     private fun installPlatformCompatHook(loader: ClassLoader, context: Context) {
+        if (!currentConfig(context).forceMountData) {
+            platformCompatHookInstalled.set(false)
+            return
+        }
         runCatching {
             val compat = loader.loadClass("com.android.server.compat.PlatformCompat")
             val method = compat.declaredMethods.firstOrNull {
@@ -3770,9 +3786,19 @@ internal class SystemServerHook(private val module: XposedModule) {
     private fun reloadConfig(context: Context) {
         runCatching {
             val result = context.contentResolver.call(ConfigStore.CONFIG_URI, "getConfig", null, null)
-            config.set(VisibilityConfigCodec.decode(result?.getString("json")))
+            val next = VisibilityConfigCodec.decode(result?.getString("json"))
+            config.set(next)
             configLoaded = true
+            if (next.forceMountData) {
+                val loader = systemServerClassLoader
+                if (loader != null && !platformCompatHookInstalled.compareAndSet(false, true)) {
+                    // already installed
+                } else if (loader != null) {
+                    installPlatformCompatHook(loader, context)
+                }
+            }
         }.onFailure {
+            platformCompatHookInstalled.set(false)
             log(Log.WARN, "Configuration read failed; will retry: $it")
         }
     }
