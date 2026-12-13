@@ -608,18 +608,8 @@ internal class SystemServerHook(private val module: XposedModule) {
             ?: error("AppsFilter.shouldFilterApplication was not found")
         val parameterCount = method.parameterTypes.size
         val modern = parameterCount == 5
-        val hasCallingSetting = parameterCount >= 4
         val uidIndex = if (modern) 1 else 0
-        val callerSettingIndex = when {
-            modern -> 2
-            hasCallingSetting -> 1
-            else -> -1
-        }
-        val targetIndex = when {
-            modern -> 3
-            hasCallingSetting -> 2
-            else -> 1
-        }
+        val targetIndex = if (modern) 3 else 1
         val userIndex = if (modern) 4 else parameterCount - 1
         method.isAccessible = true
 
@@ -642,13 +632,11 @@ internal class SystemServerHook(private val module: XposedModule) {
                                 false
                             } else {
                                 val snapshot = if (modern) args.getOrNull(0) else null
-                                val callerSetting = callerSettingIndex
-                                    .takeIf { it >= 0 }?.let { args.getOrNull(it) }
                                 val target = packageNameOf(args.getOrNull(targetIndex))
                                 val callerUserId = userIdFromUid(uid)
                                 val targetUserId = (args.getOrNull(userIndex) as? Int)
                                     ?: callerUserId
-                                val callers = packagesForUid(snapshot, uid, callerSetting).also { resolved ->
+                                val callers = packagesForUid(snapshot, uid).also { resolved ->
                                     if (resolved.isNotEmpty()) visibilityUidPackages[uid] = resolved
                                 }
                                 val cfg = currentConfig(context)
@@ -720,66 +708,12 @@ internal class SystemServerHook(private val module: XposedModule) {
         return null
     }
 
-    private fun packagesForUid(
-        snapshot: Any?,
-        uid: Int,
-        callingSetting: Any? = null
-    ): Array<String> {
-        val packages = linkedSetOf<String>()
-        if (snapshot != null) {
-            invokePackagesForUid(snapshot, uid)?.filterTo(packages) { it.isNotBlank() }
-        }
-        if (packages.isEmpty() && callingSetting != null) {
-            packages += packageNamesFromSetting(callingSetting)
-        }
+    private fun packagesForUid(snapshot: Any?, uid: Int): Array<String> {
+        if (snapshot != null) invokePackagesForUid(snapshot, uid)
+            ?.takeIf { it.isNotEmpty() }?.let { return it }
         // Never fall back to PackageManager from AppsFilter.shouldFilterApplication:
         // that query re-enters PackageManager and can recursively invoke this hook.
-        if (packages.isEmpty()) {
-            visibilityUidPackages[uid]?.filterTo(packages) { it.isNotBlank() }
-        }
-        return packages.toTypedArray()
-    }
-
-    private fun packageNamesFromSetting(setting: Any): Set<String> {
-        val packages = linkedSetOf<String>()
-        packageNameOf(setting)?.takeIf { it.isNotBlank() }?.let(packages::add)
-
-        fun collect(value: Any?) {
-            when (value) {
-                is Iterable<*> -> value.forEach { item ->
-                    packageNameOf(item)?.takeIf { it.isNotBlank() }?.let(packages::add)
-                }
-                is Array<*> -> value.forEach { item ->
-                    packageNameOf(item)?.takeIf { it.isNotBlank() }?.let(packages::add)
-                }
-                is Map<*, *> -> value.values.forEach { item ->
-                    packageNameOf(item)?.takeIf { it.isNotBlank() }?.let(packages::add)
-                }
-            }
-        }
-
-        for (type in generateSequence(setting.javaClass as Class<*>?) { it.superclass }) {
-            type.declaredMethods
-                .filter {
-                    it.parameterTypes.isEmpty() &&
-                        it.name in setOf("getPackageStates", "getPackages")
-                }
-                .forEach { method ->
-                    runCatching {
-                        method.isAccessible = true
-                        collect(method.invoke(setting))
-                    }
-                }
-            type.declaredFields
-                .filter { it.name in setOf("packages", "mPackages", "packageStates", "mPackageStates") }
-                .forEach { field ->
-                    runCatching {
-                        field.isAccessible = true
-                        collect(field.get(setting))
-                    }
-                }
-        }
-        return packages
+        return visibilityUidPackages[uid] ?: emptyArray()
     }
 
     private fun invokePackagesForUid(snapshot: Any, uid: Int): Array<String>? {
