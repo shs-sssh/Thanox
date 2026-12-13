@@ -18,8 +18,11 @@ Independent LibXposed module for a selected set of Thanox system-management feat
 ## Architecture
 
 - Manager APK with per-app rules, global controls, identity profiles and logs.
-- LibXposed module entry for system_server and selected app processes.
+- LibXposed module entry for system_server, Android Resolver UI, and selected app processes.
 - Device-protected configuration store and restricted provider bridge.
+- Resolver filtering uses Android's original `mLaunchedFromUid` so the share sheet can apply the actual browser/file-manager caller's rule instead of treating the query as UID 1000.
+- PackageManager query filters include Android 14's three-argument `ComputerEngine.getInstalledApplications(flags, userId, callingUid)` signature and intent-resolution query paths.
+- Country/carrier identity generation selects a coherent country, MCC/MNC, operator name, network identity, phone prefix, and SIM serial profile.
 - No Thanox private submodule, original Thanox backend service, or app-list-hiding feature is required.
 
 The project is a porting baseline. System hooks must be validated against each Android release and on-device before the corresponding feature is treated as production-ready.
@@ -47,3 +50,11 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`.
 - Smart-standby service unbinding remains opt-in and is marked as potentially disruptive.
 
 Build success is not a substitute for device testing. In particular, test AppOps mode changes, application-scope approvals, and background cleanup on the target Android build before enabling them globally.
+
+## Hidden-app list deployment
+
+For full share-sheet filtering, enable the module for `system` and the Android UI process (`android`; on some builds also `com.android.intentresolver`). The Hidden Apps screen includes a request button for these LSPosed scopes. The package-list rules themselves continue to synchronize through the configuration provider without restarting.
+
+An APK update does not hot-replace classes already loaded in `system_server` or the Android Resolver process. After installing a new module version or granting a new process scope, reload the affected process with an LSPosed soft reboot or a device reboot. The manager compares its APK version with the version reported by `system_server` and displays a stale-hook/reload warning when they differ.
+
+The identity editor's carrier randomizer generates the SIM and network country/operator fields as a linked preset rather than independent random strings.
