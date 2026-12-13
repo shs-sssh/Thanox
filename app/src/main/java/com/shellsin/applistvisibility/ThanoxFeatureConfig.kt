@@ -70,9 +70,11 @@ data class ThanoxFeatureConfig(
     val privacyEnabled: Boolean = false,
     val identityProfiles: List<IdentityProfile> = emptyList(),
     val identityProfileByPackage: Map<String, String> = emptyMap(),
+    val sensorBlockEnabled: Boolean = false,
+    val sensorBlockedPackages: Set<String> = emptySet(),
     val appListVisibility: VisibilityConfig = VisibilityConfig()
 ) {
-    companion object { const val CURRENT_VERSION = 2 }
+    companion object { const val CURRENT_VERSION = 3 }
 }
 
 object ThanoxFeatureConfigCodec {
@@ -162,6 +164,8 @@ object ThanoxFeatureConfigCodec {
                 privacyEnabled = o.optBoolean("privacyEnabled", defaults.privacyEnabled),
                 identityProfiles = profiles,
                 identityProfileByPackage = o.optJSONObject("identityProfileByPackage").stringMap().userScoped(),
+                sensorBlockEnabled = o.optBoolean("sensorBlockEnabled", defaults.sensorBlockEnabled),
+                sensorBlockedPackages = o.optJSONArray("sensorBlockedPackages").strings().userScoped(),
                 appListVisibility = VisibilityConfigCodec.decode(o.optJSONObject("appListVisibility")?.toString())
             )
         }.getOrDefault(ThanoxFeatureConfig())
@@ -206,6 +210,8 @@ object ThanoxFeatureConfigCodec {
             .put("shortcutCommonRegexes", c.shortcutCommonRegexes.toJson())
             .put("privacyEnabled", c.privacyEnabled)
             .put("identityProfileByPackage", JSONObject().apply { c.identityProfileByPackage.forEach { (k, v) -> put(k, v) } })
+            .put("sensorBlockEnabled", c.sensorBlockEnabled)
+            .put("sensorBlockedPackages", c.sensorBlockedPackages.toJson())
             .put("appListVisibility", JSONObject(VisibilityConfigCodec.encode(c.appListVisibility)))
         o.put("appOps", JSONObject().apply {
             c.appOps.forEach { (key, rows) ->
