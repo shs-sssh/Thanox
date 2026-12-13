@@ -3075,7 +3075,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         isForeground = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE,
                         hasAudioFocus = process.uid in audioUids.orEmpty(),
                         hasNotification = "$userId:$pkg" in notifications.orEmpty(),
-                        hasRecentTask = "$userId:$pkg" in recent.orEmpty(),
+                        hasRecentTask = !manual && "$userId:$pkg" in recent.orEmpty(),
                         hasVpn = process.uid in vpnUids.orEmpty(),
                         isSystemOrCritical = isSystemOrCritical(context, process.uid, pkg),
                         hasForegroundService = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
