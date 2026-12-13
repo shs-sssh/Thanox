@@ -1612,7 +1612,9 @@ private fun AppFeatureDetailScreen(
     fun toggleSet(current: Set<String>, enabled: Boolean): Set<String> =
         if (enabled) current + app.key else current - app.key
 
-    val appWakeLocks = observedWakeLocks.filter { it.packageName == app.key && it.userId == app.userId }
+    val appWakeLocks = observedWakeLocks.filter {
+        it.packageName == app.packageName && it.userId == app.userId
+    }
 
     fun requestScope() {
         ThanoxRemoteConfig.requestScope(app.packageName) { approved, result ->
