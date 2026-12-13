@@ -518,6 +518,7 @@ private fun featureTint(entry: FeatureEntry): Color = when (entry) {
     FeatureEntry.PERMISSIONS -> Color(0xFF7E57C2)
     FeatureEntry.SMART_STANDBY -> Color(0xFF26A69A)
     FeatureEntry.WAKE_LOCK -> Color(0xFFFFA726)
+    FeatureEntry.SENSORS -> Color(0xFF78909C)
     FeatureEntry.SHORTCUTS -> Color(0xFF8D6E63)
     FeatureEntry.PRIVACY -> Color(0xFFAB47BC)
     FeatureEntry.APP_VISIBILITY -> Color(0xFF5C6BC0)
