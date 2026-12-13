@@ -1771,14 +1771,24 @@ internal class SystemServerHook(private val module: XposedModule) {
         val firewall = runCatching { loader.loadClass("com.android.server.firewall.IntentFirewall") }
             .getOrNull() ?: error("IntentFirewall class unavailable; background-start hooks skipped")
         val methods = firewall.declaredMethods.filter { method ->
-            ((method.name == "checkBroadcast" && method.parameterTypes.size >= 5) ||
-                (method.name == "checkStartActivity" && method.parameterTypes.size >= 2)) &&
-                method.returnType == Boolean::class.javaPrimitiveType &&
+            val p = method.parameterTypes
+            val supported = when (method.name) {
+                "checkBroadcast" -> p.size >= 5 && p[0] == Intent::class.java &&
+                    p[1] == Int::class.javaPrimitiveType
+                "checkStartActivity" -> p.size >= 2 && p[0] == Intent::class.java &&
+                    p[1] == Int::class.javaPrimitiveType
+                "checkService" -> p.size >= 6 &&
+                    p[0].name == "android.content.ComponentName" &&
+                    p[1] == Intent::class.java && p[2] == Int::class.javaPrimitiveType
+                else -> false
+            }
+            supported && method.returnType == Boolean::class.javaPrimitiveType &&
                 !Modifier.isAbstract(method.modifiers)
         }
         val hookedNames = methods.map { it.name }.toSet()
-        if (!hookedNames.containsAll(setOf("checkBroadcast", "checkStartActivity"))) {
-            error("IntentFirewall requires checkBroadcast and checkStartActivity; found=$hookedNames")
+        val requiredHooks = setOf("checkBroadcast", "checkStartActivity", "checkService")
+        if (!hookedNames.containsAll(requiredHooks)) {
+            error("IntentFirewall requires $requiredHooks; found=$hookedNames")
         }
         methods.forEach { method ->
             runCatching {
@@ -1787,55 +1797,69 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .setPriority(XposedInterface.PRIORITY_HIGHEST)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
-                        try {
+                        val blocked = runCatching {
                             val args = chain.args
+                            val isService = method.name == "checkService"
+                            val isBroadcast = method.name == "checkBroadcast"
                             val intent = args.firstOrNull { it is Intent } as? Intent
-                            val callerUid = args.getOrNull(1) as? Int
+                            val callerUid = (if (isService) args.getOrNull(2) else args.getOrNull(1)) as? Int
                             val resolvedApp = args.filterIsInstance<ApplicationInfo>().firstOrNull()
-                            val receiverUid = if (method.name == "checkBroadcast") args.getOrNull(4) as? Int
-                                else resolvedApp?.uid
+                            val receiverUid = if (isBroadcast) args.getOrNull(4) as? Int else null
                             val resolvedComponent = args.filterIsInstance<android.content.ComponentName>().firstOrNull()
                             val cfg = currentFeatureConfig(context)
+
                             if (!cfg.backgroundStartEnabled || intent == null || callerUid == null ||
-                                (callerUid < 10_000 && callerUid != 0 && callerUid != 2000 && method.name != "checkBroadcast") ||
-                                isHomeCaller(context, callerUid)
+                                (callerUid < 10_000 && callerUid != 0 && callerUid != 2000 &&
+                                    method.name !in setOf("checkBroadcast", "checkService")) ||
+                                (method.name == "checkStartActivity" && isHomeCaller(context, callerUid))
                             ) {
-                                chain.proceed()
+                                false
                             } else {
                                 val callerPackages = context.packageManager.getPackagesForUid(callerUid)?.toSet().orEmpty()
                                 val resolvedActivity = args.filterIsInstance<android.content.pm.ActivityInfo>().firstOrNull()
-                                    ?: if (method.name == "checkStartActivity" && receiverUid == null &&
+                                    ?: if (method.name == "checkStartActivity" && resolvedApp == null &&
                                         intent.component == null && intent.getPackage() == null
                                     ) {
                                         runCatching { context.packageManager.resolveActivity(intent, 0)?.activityInfo }.getOrNull()
                                     } else null
-                                val targetPackages = if (receiverUid != null) {
-                                    context.packageManager.getPackagesForUid(receiverUid)?.toList().orEmpty()
-                                        .ifEmpty { listOfNotNull(resolvedComponent?.packageName) }
-                                } else {
-                                    listOfNotNull(
-                                        resolvedComponent?.packageName ?: intent.component?.packageName
-                                            ?: intent.getPackage() ?: resolvedActivity?.packageName ?: resolvedApp?.packageName
-                                    )
+
+                                val targetPackages = when {
+                                    isBroadcast && receiverUid != null ->
+                                        context.packageManager.getPackagesForUid(receiverUid)?.toList().orEmpty()
+                                            .ifEmpty { listOfNotNull(resolvedApp?.packageName, resolvedComponent?.packageName) }
+                                    isService ->
+                                        listOfNotNull(
+                                            resolvedComponent?.packageName ?: intent.component?.packageName
+                                                ?: intent.getPackage() ?: resolvedApp?.packageName
+                                        )
+                                    else ->
+                                        listOfNotNull(
+                                            resolvedComponent?.packageName ?: intent.component?.packageName
+                                                ?: intent.getPackage() ?: resolvedActivity?.packageName
+                                                ?: resolvedApp?.packageName
+                                        )
                                 }
                                 val targetUid = receiverUid ?: resolvedApp?.uid ?: resolvedActivity?.applicationInfo?.uid
-                                val userId = targetUid?.let(::userIdFromUid) ?: userIdFromUid(callerUid)
+                                val callerUserId = userIdFromUid(callerUid)
+                                val userId = targetUid?.let(::userIdFromUid) ?: callerUserId
                                 val running = context.getSystemService(ActivityManager::class.java)?.runningAppProcesses.orEmpty()
-                                val blocked = targetPackages.any { target ->
+                                val component = resolvedComponent ?: intent.component
+
+                                targetPackages.any { target ->
                                     val uid = targetUid ?: packageUidForUser(context, target, userId)
                                     val process = running.firstOrNull { row ->
                                         (uid == null || row.uid == uid) && target in row.pkgList.orEmpty()
                                     }
-                                    val componentEnabled = intent.component?.let { component ->
+                                    val componentEnabled = component?.let { item ->
                                         runCatching {
-                                            val state = context.packageManager.getComponentEnabledSetting(component)
+                                            val state = context.packageManager.getComponentEnabledSetting(item)
                                             state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED &&
                                                 state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER &&
                                                 state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
                                         }.getOrDefault(true)
                                     } ?: true
                                     val systemCaller = callerUid < 10_000 && callerUid != 0 && callerUid != 2000 &&
-                                        method.name != "checkBroadcast"
+                                        method.name !in setOf("checkBroadcast", "checkService")
                                     val standbyRestartBlocked = cfg.smartStandbyEnabled && cfg.standbyBlockServiceRestart &&
                                         "$userId:$target" in standbyBlockedPackages
                                     FeaturePolicyEngine.shouldBlockBackgroundStart(
@@ -1860,25 +1884,25 @@ internal class SystemServerHook(private val module: XposedModule) {
                                             targetInSmartStandby = standbyRestartBlocked
                                         )
                                     )
-                                }
-                                if (blocked) {
-                                    log(Log.INFO, "Blocked background ${method.name}: callerUid=$callerUid targets=$targetPackages")
-                                    false
-                                } else {
-                                    targetPackages.forEach { markAllowedProcessStart(it, userId) }
-                                    chain.proceed()
+                                }.also { shouldBlock ->
+                                    if (shouldBlock) {
+                                        log(Log.INFO, "Blocked background ${method.name}: callerUid=$callerUid targets=$targetPackages")
+                                    } else {
+                                        targetPackages.forEach { markAllowedProcessStart(it, userId) }
+                                    }
                                 }
                             }
-                        } catch (error: Throwable) {
-                            log(Log.WARN, "Background-start decision failed open: $error")
-                            chain.proceed()
-                        }
+                        }.onFailure {
+                            log(Log.WARN, "Background-start decision failed open: $it")
+                        }.getOrDefault(false)
+
+                        if (blocked) false else chain.proceed()
                     }
             }.onFailure { log(Log.WARN, "Unable to hook ${method.name}: $it"); throw it }
         }
         installBackgroundServiceResolveHook(loader, context)
         installBackgroundProcessStartHook(loader, context)
-        log(Log.INFO, "Background-start IntentFirewall hooks installed: ${methods.size}; service resolver hook installed")
+        log(Log.INFO, "Background-start IntentFirewall hooks installed: ${methods.size}; includes broadcast, activity and service starts")
     }
 
     private fun installBackgroundServiceResolveHook(loader: ClassLoader, context: Context) {
