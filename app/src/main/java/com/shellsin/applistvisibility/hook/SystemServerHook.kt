@@ -18,7 +18,6 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Binder
-import android.os.IBinder
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
@@ -62,8 +61,6 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val allowedProcessStarts = ConcurrentHashMap<String, Long>()
     private val wakeLockStateLock = Any()
     private val wakeLockObservations = LinkedHashMap<String, WakeLockObservation>()
-    private val wakeLockTokens = java.util.IdentityHashMap<IBinder, String>()
-    private val wakeLockHistorySeeded = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var activeServicesInstance: Any? = null
     @Volatile private var activeServicesCaptureHookInstalled = false
     @Volatile private var wakeLockSnapshotPending = false
@@ -3021,31 +3018,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 it.name == "acquireWakeLockInternal" && it.returnType == Void.TYPE &&
                     it.parameterTypes.firstOrNull()?.name == "android.os.IBinder"
             }
-            val releaseMethods = service.declaredMethods.filter {
-                it.name == "releaseWakeLockInternal" && it.returnType == Void.TYPE &&
-                    it.parameterTypes.firstOrNull()?.name == "android.os.IBinder"
-            }
             if (acquireMethods.isEmpty()) error("PowerManagerService.acquireWakeLockInternal not found")
-            if (releaseMethods.isEmpty()) error("PowerManagerService.releaseWakeLockInternal not found; held-state tracking cannot work")
-
-            val readyMethods = service.declaredMethods.filter {
-                it.name == "systemReady" && it.returnType == Void.TYPE
-            }
-            readyMethods.forEach { method ->
-                method.isAccessible = true
-                module.hook(method)
-                    .setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .intercept { chain ->
-                        val result = chain.proceed()
-                        if (currentFeatureConfig(context).wakeLockEnabled &&
-                            wakeLockHistorySeeded.compareAndSet(false, true) &&
-                            !seedExistingWakeLocks(context, chain.thisObject)
-                        ) {
-                            wakeLockHistorySeeded.set(false)
-                        }
-                        result
-                    }
-            }
 
             acquireMethods.forEach { method ->
                 method.isAccessible = true
@@ -3054,70 +3027,43 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
                         val cfg = currentFeatureConfig(context)
-                        // PowerManager is a hot system_server path. When disabled,
-                        // pass through before reflection, wake-lock table seeding,
-                        // bookkeeping, or snapshot publication.
+                        // This is a hot PowerManager path. If the feature is off,
+                        // return to the original implementation without inspecting
+                        // arguments, recording requests, or touching snapshot state.
                         if (!cfg.wakeLockEnabled) return@intercept chain.proceed()
-                        if (wakeLockHistorySeeded.compareAndSet(false, true) &&
-                            !seedExistingWakeLocks(context, chain.thisObject)
-                        ) {
-                            wakeLockHistorySeeded.set(false)
-                        }
+
                         val args = chain.args
-                        val token = args.firstOrNull() as? IBinder
-                        val modern = args.getOrNull(2) is Int && args.getOrNull(3) is String &&
-                            args.getOrNull(4) is String
+                        val modern = args.getOrNull(2) is Int &&
+                            args.getOrNull(3) is String && args.getOrNull(4) is String
                         val flags = args.getOrNull(if (modern) 2 else 1) as? Int
                         val tag = args.getOrNull(if (modern) 3 else 2) as? String
                         val pkg = args.getOrNull(if (modern) 4 else 3) as? String
                         val uid = args.getOrNull(if (modern) 7 else 6) as? Int
-                        val valid = token != null && flags != null && !tag.isNullOrBlank() &&
-                            !pkg.isNullOrBlank() && uid != null
 
-                        if (valid && cfg.wakeLockEnabled && FeaturePolicyEngine.isWakeLockBlocked(
-                                cfg,
-                                PackageUser(pkg!!, userIdFromUid(uid!!)),
-                                tag!!,
-                                flags!!
-                            )
+                        if (flags == null || tag.isNullOrBlank() ||
+                            pkg.isNullOrBlank() || uid == null
                         ) {
-                            recordWakeLockObservation(
-                                context, tag!!, flags!!, pkg!!, userIdFromUid(uid!!), token,
-                                blocked = true, acquired = false
-                            )
+                            return@intercept chain.proceed()
+                        }
+
+                        val userId = userIdFromUid(uid)
+                        val blocked = FeaturePolicyEngine.isWakeLockBlocked(
+                            cfg, PackageUser(pkg, userId), tag, flags
+                        )
+                        if (blocked) {
+                            recordWakeLockObservation(context, tag, flags, pkg, userId, blocked = true)
                             log(Log.INFO, "Blocked wake lock request: package=$pkg tag=$tag flags=0x${flags.toString(16)}")
                             null
                         } else {
                             val result = chain.proceed()
-                            if (valid) {
-                                recordWakeLockObservation(
-                                    context, tag!!, flags!!, pkg!!, userIdFromUid(uid!!), token,
-                                    blocked = false, acquired = true
-                                )
-                                log(
-                                    Log.DEBUG,
-                                    "Observed wake lock: user=${userIdFromUid(uid!!)} package=$pkg tag=$tag flags=0x${flags!!.toString(16)}"
-                                )
-                            }
+                            recordWakeLockObservation(context, tag, flags, pkg, userId, blocked = false)
                             result
                         }
                     }
             }
-
-            releaseMethods.forEach { method ->
-                method.isAccessible = true
-                module.hook(method)
-                    .setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .intercept { chain ->
-                        val token = chain.args.firstOrNull() as? IBinder
-                        val result = chain.proceed()
-                        if (token != null) recordWakeLockRelease(context, token)
-                        result
-                    }
-            }
             log(
                 Log.INFO,
-                "Wake-lock tracking hooks installed: acquire=${acquireMethods.size}, release=${releaseMethods.size}; " +
+                "Wake-lock request hooks installed: acquire=${acquireMethods.size}; " +
                     acquireMethods.joinToString { method ->
                         "${method.name}(${method.parameterTypes.joinToString { it.simpleName }})"
                     }
@@ -3125,90 +3071,18 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.onFailure { log(Log.WARN, "Wake-lock hooks unavailable: $it"); throw it }
     }
 
-    private fun seedExistingWakeLocks(context: Context, service: Any?): Boolean {
-        return runCatching {
-            if (service == null) return@runCatching false
-            val serviceLockField = generateSequence(service.javaClass as Class<*>?) { it.superclass }
-                .mapNotNull { type -> runCatching { type.getDeclaredField("mLock") }.getOrNull() }
-                .firstOrNull() ?: error("PowerManagerService.mLock not found")
-            serviceLockField.isAccessible = true
-            val serviceLock = serviceLockField.get(service) ?: error("PowerManagerService.mLock is null")
-            val listField = generateSequence(service.javaClass as Class<*>?) { it.superclass }
-                .mapNotNull { type -> runCatching { type.getDeclaredField("mWakeLocks") }.getOrNull() }
-                .firstOrNull() ?: error("PowerManagerService.mWakeLocks not found")
-            listField.isAccessible = true
-            val locks = synchronized(serviceLock) {
-                (listField.get(service) as? Iterable<*>)?.toList()
-                    ?: error("mWakeLocks is not iterable")
-            }
-            var count = 0
-            locks.forEach { wakeLock ->
-                if (wakeLock == null) return@forEach
-                fun field(name: String): Any? = generateSequence(wakeLock.javaClass as Class<*>?) { it.superclass }
-                    .mapNotNull { type -> runCatching { type.getDeclaredField(name) }.getOrNull() }
-                    .firstOrNull()?.let { it.isAccessible = true; it.get(wakeLock) }
-                val token = field("mLock") as? IBinder
-                val tag = field("mTag") as? String
-                val packageName = field("mPackageName") as? String
-                val flags = field("mFlags") as? Int
-                val uid = field("mOwnerUid") as? Int
-                if (token != null && !tag.isNullOrBlank() && !packageName.isNullOrBlank() &&
-                    flags != null && uid != null
-                ) {
-                    recordWakeLockObservation(
-                        context, tag, flags, packageName, userIdFromUid(uid), token,
-                        blocked = false, acquired = true
-                    )
-                    count++
-                }
-            }
-            log(Log.INFO, "Seeded $count existing wake locks from PowerManagerService")
-            true
-        }.onFailure { log(Log.WARN, "Unable to seed existing wake locks: $it") }
-            .getOrDefault(false)
-    }
-
-    private fun isWakeLockRegistered(service: Any?, token: IBinder): Boolean = runCatching {
-        if (service == null) return@runCatching true
-        val listField = generateSequence(service.javaClass as Class<*>?) { it.superclass }
-            .mapNotNull { type -> runCatching { type.getDeclaredField("mWakeLocks") }.getOrNull() }
-            .firstOrNull() ?: return@runCatching true
-        listField.isAccessible = true
-        val locks = listField.get(service) as? Iterable<*> ?: return@runCatching true
-        locks.any { wakeLock ->
-            if (wakeLock == null) false
-            else {
-                val tokenField = generateSequence(wakeLock.javaClass as Class<*>?) { it.superclass }
-                    .mapNotNull { type -> runCatching { type.getDeclaredField("mLock") }.getOrNull() }
-                    .firstOrNull() ?: return@any false
-                tokenField.isAccessible = true
-                tokenField.get(wakeLock) === token
-            }
-        }
-    }.getOrDefault(true)
-
     private fun recordWakeLockObservation(
         context: Context,
         tag: String,
         flags: Int,
         packageName: String,
         userId: Int,
-        token: IBinder?,
-        blocked: Boolean,
-        acquired: Boolean
+        blocked: Boolean
     ) {
         val now = System.currentTimeMillis()
         synchronized(wakeLockStateLock) {
             val key = "$userId:$packageName:$flags:$tag"
-            val oldKey = if (acquired && token != null) wakeLockTokens.put(token, key) else null
-            val sameTokenAlreadyHeld = acquired && token != null && oldKey == key
-            if (oldKey != null && oldKey != key) decrementWakeLockCountLocked(oldKey, now)
             val previous = wakeLockObservations[key]
-            val heldCount = when {
-                !acquired -> previous?.heldCount ?: 0
-                sameTokenAlreadyHeld -> previous?.heldCount ?: 1
-                else -> (previous?.heldCount ?: 0) + 1
-            }
             wakeLockObservations[key] = WakeLockObservation(
                 tag = tag,
                 flags = flags,
@@ -3216,7 +3090,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                 userId = userId,
                 firstSeenAt = previous?.firstSeenAt ?: now,
                 lastSeenAt = now,
-                heldCount = heldCount,
+                requestCount = ((previous?.requestCount ?: 0) + 1).coerceAtMost(Int.MAX_VALUE),
                 blocked = blocked
             )
             trimWakeLockHistoryLocked()
@@ -3224,29 +3098,9 @@ internal class SystemServerHook(private val module: XposedModule) {
         scheduleWakeLockSnapshot(context)
     }
 
-    private fun recordWakeLockRelease(context: Context, token: IBinder) {
-        val now = System.currentTimeMillis()
-        val changed = synchronized(wakeLockStateLock) {
-            val key = wakeLockTokens.remove(token) ?: return@synchronized false
-            decrementWakeLockCountLocked(key, now)
-            true
-        }
-        if (changed) scheduleWakeLockSnapshot(context)
-    }
-
-    private fun decrementWakeLockCountLocked(key: String, now: Long) {
-        val previous = wakeLockObservations[key] ?: return
-        wakeLockObservations[key] = previous.copy(
-            lastSeenAt = now,
-            heldCount = (previous.heldCount - 1).coerceAtLeast(0)
-        )
-    }
-
     private fun trimWakeLockHistoryLocked() {
         while (wakeLockObservations.size > 300) {
-            val oldest = wakeLockObservations.values
-                .filterNot { it.isHeld }
-                .minByOrNull { it.lastSeenAt } ?: break
+            val oldest = wakeLockObservations.values.minByOrNull { it.lastSeenAt } ?: break
             wakeLockObservations.remove(oldest.key)
         }
     }
@@ -3272,7 +3126,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                     result?.getString("error") ?: "Unable to publish wake-lock snapshot"
                 }
             }.onFailure { log(Log.WARN, "Unable to publish wake-lock snapshot: $it") }
-        }, 250L)
+        }, 1_000L)
     }
 
     private fun installTaskRemovalHook(loader: ClassLoader, context: Context?) {
