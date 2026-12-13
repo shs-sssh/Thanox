@@ -202,7 +202,11 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                 Text("隐藏应用列表", style = MaterialTheme.typography.headlineSmall)
             }
             if (!ConfigStore.isHookActive(context)) {
-                Text("system_server Hook：尚未确认初始化成功", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    ConfigStore.hookStatusMessage(context),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
             }
             Text(
                 when {
