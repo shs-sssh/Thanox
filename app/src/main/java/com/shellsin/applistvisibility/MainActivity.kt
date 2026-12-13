@@ -106,6 +106,11 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     var appFilter by remember { mutableStateOf(AppListFilter.THIRD_PARTY) }
     var showIsolationWarning by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<InstalledApp?>(null) }
+    var batchSelectingCallers by remember { mutableStateOf(false) }
+    var selectedCallerApps by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchTemplateDialog by remember { mutableStateOf(false) }
+    var batchWhitelist by remember { mutableStateOf(false) }
+    var batchTemplates by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedCallerUserId by remember { mutableStateOf(0) }
     var selectedTemplateUserId by remember { mutableStateOf(0) }
     var message by remember { mutableStateOf("") }
@@ -113,8 +118,18 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     var selectedTemplate by remember { mutableStateOf<String?>(null) }
     var logs by remember { mutableStateOf(ConfigStore.readLogs(context)) }
 
-    BackHandler(enabled = selectedTemplate != null || selected != null) {
-        if (selected != null) selected = null else selectedTemplate = null
+    BackHandler(
+        enabled = selectedTemplate != null || selected != null || showBatchTemplateDialog || batchSelectingCallers
+    ) {
+        when {
+            showBatchTemplateDialog -> showBatchTemplateDialog = false
+            selected != null -> selected = null
+            selectedTemplate != null -> selectedTemplate = null
+            batchSelectingCallers -> {
+                batchSelectingCallers = false
+                selectedCallerApps = emptySet()
+            }
+        }
     }
 
     fun save(next: VisibilityConfig) {
@@ -187,7 +202,6 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                 Text("隐藏应用列表", style = MaterialTheme.typography.headlineSmall)
             }
             Text(if (ConfigStore.isHookActive(context)) "system_server Hook：上次初始化成功" else "system_server Hook：尚未确认初始化成功")
-            Text(ConfigStore.hookStatusMessage(context), style = MaterialTheme.typography.bodySmall)
             Text(
                 when {
                     snapshotStatus.userIds.isEmpty() -> "用户空间枚举：尚未获得 system_server 快照"
@@ -223,6 +237,48 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                         onSelected = { selectedCallerUserId = it }
                     )
                     val callerApps = apps.filter { it.userId == selectedCallerUserId }
+                    val visibleCallerApps = callerApps.filter { app ->
+                        (when (appFilter) {
+                            AppListFilter.THIRD_PARTY -> !app.isSystem
+                            AppListFilter.SYSTEM -> app.isSystem
+                            AppListFilter.ALL -> true
+                        }) && (app.label.contains(search, true) || app.packageName.contains(search, true))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (batchSelectingCallers) "已选择 ${selectedCallerApps.size} 个调用应用" else "应用规则",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        TextButton(onClick = {
+                            batchSelectingCallers = !batchSelectingCallers
+                            selectedCallerApps = emptySet()
+                        }) {
+                            Text(if (batchSelectingCallers) "退出批量" else "批量选择")
+                        }
+                    }
+                    if (batchSelectingCallers) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = {
+                                selectedCallerApps = selectedCallerApps + visibleCallerApps.map { it.key }
+                            }) { Text("全选当前筛选") }
+                            TextButton(onClick = {
+                                selectedCallerApps = selectedCallerApps - visibleCallerApps.map { it.key }.toSet()
+                            }) { Text("取消当前筛选") }
+                            Button(
+                                enabled = selectedCallerApps.isNotEmpty(),
+                                onClick = {
+                                    batchWhitelist = false
+                                    batchTemplates = emptySet()
+                                    showBatchTemplateDialog = true
+                                }
+                            ) { Text("批量设置") }
+                        }
+                    }
                     AppTypeTabs(
 
                         selected = appFilter,
@@ -236,26 +292,41 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                         onSelected = { appFilter = it }
 
                     )
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(callerApps.filter {
-                            (when (appFilter) {
-                                AppListFilter.THIRD_PARTY -> !it.isSystem
-                                AppListFilter.SYSTEM -> it.isSystem
-                                AppListFilter.ALL -> true
-                            }) && (it.label.contains(search, true) || it.packageName.contains(search, true))
-                        }, key = { it.key }) { app ->
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(visibleCallerApps, key = { it.key }) { app ->
                             val rule = config.scope[app.key] ?: config.scope[app.packageName]
                             Card(
-                                modifier = Modifier.fillMaxWidth().clickable { selected = app }
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    if (batchSelectingCallers) {
+                                        selectedCallerApps = if (app.key in selectedCallerApps) {
+                                            selectedCallerApps - app.key
+                                        } else {
+                                            selectedCallerApps + app.key
+                                        }
+                                    } else {
+                                        selected = app
+                                    }
+                                }
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    if (batchSelectingCallers) {
+                                        Checkbox(
+                                            checked = app.key in selectedCallerApps,
+                                            onCheckedChange = { checked ->
+                                                selectedCallerApps = if (checked) selectedCallerApps + app.key
+                                                    else selectedCallerApps - app.key
+                                            }
+                                        )
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(app.label, style = MaterialTheme.typography.titleMedium)
                                         Text(app.packageName, style = MaterialTheme.typography.bodySmall)
-                                        Text("用户空间：${app.userId}", style = MaterialTheme.typography.labelSmall)
                                     }
                                     Text(when {
                                         rule == null -> "未配置"
@@ -295,7 +366,10 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                                 }
                             }
                         }) { Text("新建并配置模板") }
-                        LazyColumn {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             items(config.templates.keys.toList()) { name ->
                                 val template = config.templates[name] ?: VisibilityTemplate()
                                 Row(
@@ -385,16 +459,22 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                                     )))
                                 }) { Text("清空当前筛选") }
                             }
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LazyColumn(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
                                 items(visibleApps, key = { it.key }) { app ->
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(app.label)
-                                            Text(app.packageName, style = MaterialTheme.typography.bodySmall)
-                                            Text("用户空间：${app.userId}", style = MaterialTheme.typography.labelSmall)
+                                            Text(app.label, maxLines = 1)
+                                            Text(
+                                                app.packageName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1
+                                            )
                                         }
                                         Checkbox(
                                             checked = app.key in template.appList,
@@ -473,6 +553,73 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
             },
             dismissButton = {
                 TextButton(onClick = { showIsolationWarning = false }) { Text("保持关闭") }
+            }
+        )
+    }
+
+    if (showBatchTemplateDialog) {
+        val availableTemplates = config.templates.filterValues { it.isWhitelist == batchWhitelist }.keys
+        AlertDialog(
+            onDismissRequest = { showBatchTemplateDialog = false },
+            title = { Text("批量设置 ${selectedCallerApps.size} 个应用") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("白名单模式", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = batchWhitelist,
+                            onCheckedChange = {
+                                batchWhitelist = it
+                                batchTemplates = emptySet()
+                            }
+                        )
+                    }
+                    Text(
+                        if (batchWhitelist) "只显示勾选模板中的应用" else "隐藏勾选模板中的应用",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (availableTemplates.isEmpty()) {
+                        Text("没有符合当前模式的模板，请先到“模板”页创建。")
+                    } else {
+                        availableTemplates.forEach { name ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = name in batchTemplates,
+                                    onCheckedChange = { checked ->
+                                        batchTemplates = if (checked) batchTemplates + name
+                                            else batchTemplates - name
+                                    }
+                                )
+                                Text(name)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val selectedTemplates = batchTemplates.intersect(availableTemplates)
+                    val nextScope = config.scope.toMutableMap()
+                    selectedCallerApps.forEach { key ->
+                        val app = apps.firstOrNull { it.key == key } ?: return@forEach
+                        val old = config.scope[key] ?: config.scope[app.packageName] ?: AppRule()
+                        val sameMode = old.useWhitelist == batchWhitelist
+                        nextScope[key] = old.copy(
+                            useWhitelist = batchWhitelist,
+                            excludeSystemApps = batchWhitelist && old.excludeSystemApps,
+                            applyTemplates = selectedTemplates,
+                            extraAppList = if (sameMode) old.extraAppList else old.extraOppositeAppList,
+                            extraOppositeAppList = if (sameMode) old.extraOppositeAppList else old.extraAppList
+                        )
+                    }
+                    save(config.copy(scope = nextScope))
+                    showBatchTemplateDialog = false
+                    batchSelectingCallers = false
+                    selectedCallerApps = emptySet()
+                }) { Text("应用到所选应用") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchTemplateDialog = false }) { Text("取消") }
             }
         )
     }
