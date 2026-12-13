@@ -1940,9 +1940,9 @@ internal class SystemServerHook(private val module: XposedModule) {
                                                 it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
                                             } == true,
                                             targetProcessRunning = process != null,
-                                            targetHasAccessibilityService = hasEnabledAccessibilityService(context, target),
-                                            isDefaultIme = isDefaultInputMethod(context, target),
-                                            isDefaultSmsApp = isDefaultSmsApplication(context, target),
+                                            targetHasAccessibilityService = hasEnabledAccessibilityService(context, target, userId),
+                                            isDefaultIme = isDefaultInputMethod(context, target, userId),
+                                            isDefaultSmsApp = isDefaultSmsApplication(context, target, userId),
                                             targetComponentEnabled = componentEnabled,
                                             targetInSmartStandby = standbyRestartBlocked
                                         )
@@ -2063,9 +2063,9 @@ internal class SystemServerHook(private val module: XposedModule) {
                                     it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
                                 } == true,
                                 targetProcessRunning = process != null,
-                                targetHasAccessibilityService = hasEnabledAccessibilityService(context, packageName),
-                                isDefaultIme = isDefaultInputMethod(context, packageName),
-                                isDefaultSmsApp = isDefaultSmsApplication(context, packageName),
+                                targetHasAccessibilityService = hasEnabledAccessibilityService(context, packageName, userId),
+                                isDefaultIme = isDefaultInputMethod(context, packageName, userId),
+                                isDefaultSmsApp = isDefaultSmsApplication(context, packageName, userId),
                                 targetInSmartStandby = blockedByStandby
                             )
                         )
@@ -2138,33 +2138,49 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.onFailure { log(Log.WARN, "Background process-start hook unavailable: $it"); throw it }
     }
 
-    private fun hasEnabledAccessibilityService(context: Context, packageName: String): Boolean {
-        val enabled = android.provider.Settings.Secure.getString(
-            context.contentResolver,
-            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+    private fun contextForUser(context: Context, userId: Int): Context =
+        runCatching {
+            val handle = android.os.UserHandle.of(userId)
+            Context::class.java.getMethod(
+                "createContextAsUser",
+                android.os.UserHandle::class.java,
+                Int::class.javaPrimitiveType
+            ).invoke(context, handle, 0) as Context
+        }.getOrDefault(context)
+
+    private fun secureSettingForUser(context: Context, key: String, userId: Int): String? =
+        runCatching {
+            android.provider.Settings.Secure.getStringForUser(context.contentResolver, key, userId)
+        }.getOrNull()
+
+    private fun hasEnabledAccessibilityService(context: Context, packageName: String, userId: Int): Boolean {
+        val enabled = secureSettingForUser(
+            context, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, userId
         ).orEmpty()
         return enabled.split(':').any { raw ->
             android.content.ComponentName.unflattenFromString(raw)?.packageName == packageName
         }
     }
 
-    private fun isDefaultInputMethod(context: Context, packageName: String): Boolean {
-        val value = android.provider.Settings.Secure.getString(
-            context.contentResolver,
-            android.provider.Settings.Secure.DEFAULT_INPUT_METHOD
+    private fun isDefaultInputMethod(context: Context, packageName: String, userId: Int): Boolean {
+        val value = secureSettingForUser(
+            context, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD, userId
         ) ?: return false
         return android.content.ComponentName.unflattenFromString(value)?.packageName == packageName
     }
 
-    private fun isDefaultSmsApplication(context: Context, packageName: String): Boolean =
-        runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(context) == packageName }
-            .getOrDefault(false)
+    private fun isDefaultSmsApplication(context: Context, packageName: String, userId: Int): Boolean =
+        runCatching {
+            android.provider.Telephony.Sms.getDefaultSmsPackage(contextForUser(context, userId)) == packageName
+        }.getOrDefault(false)
 
     private fun isHomeCaller(context: Context, uid: Int): Boolean = runCatching {
+        val userId = userIdFromUid(uid)
+        val userContext = contextForUser(context, userId)
         val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
             .addCategory(android.content.Intent.CATEGORY_HOME)
-        val home = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName.orEmpty()
-        home.isNotBlank() && packageUidForUser(context, home, userIdFromUid(uid)) == uid
+        val home = userContext.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName.orEmpty()
+        home.isNotBlank() && packageUidForUser(context, home, userId) == uid
     }.getOrDefault(false)
 
 
