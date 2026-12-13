@@ -1818,7 +1818,7 @@ private fun AppFeatureDetailScreen(
                     Text("后台操作由全局选项控制。建议先只启用“标记为非活跃”，再逐项测试停止服务。")
                     Text("服务保留例外", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "勾选的具体服务不会被乖巧模式停止，也不会被解绑。例外按当前用户空间单独保存。",
+                        "勾选的具体服务不会被乖巧模式停止或解绑，也不会被后台服务重启拦截。例外按当前用户空间单独保存。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
