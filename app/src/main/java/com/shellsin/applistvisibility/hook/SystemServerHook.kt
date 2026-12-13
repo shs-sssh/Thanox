@@ -694,7 +694,10 @@ internal class SystemServerHook(private val module: XposedModule) {
             val modern = methods.firstOrNull { method ->
                 val p = method.parameterTypes
                 p.size == 5 &&
+                    p[0].name == "com.android.server.pm.snapshot.PackageDataSnapshot" &&
                     p[1] == Int::class.javaPrimitiveType &&
+                    p[2] == Any::class.java &&
+                    p[3].name == "com.android.server.pm.pkg.PackageStateInternal" &&
                     p[4] == Int::class.javaPrimitiveType
             }
             if (modern != null) return modern
