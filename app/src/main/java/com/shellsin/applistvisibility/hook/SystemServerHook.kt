@@ -81,6 +81,8 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val featureWorkerThread = HandlerThread("ThanoxFeatureWorker").apply { start() }
     private val featureWorkerHandler = Handler(featureWorkerThread.looper)
     @Volatile private var cleanupRunnable: Runnable? = null
+    private val installedAppsSnapshotLock = Any()
+    @Volatile private var installedAppsSnapshotRunnable: Runnable? = null
     @Volatile private var lastInstallFailureMessage: String? = null
     @Volatile private var featureConfigLoaded = false
     @Volatile private var platformCompatHookInstalled = false
@@ -258,14 +260,34 @@ internal class SystemServerHook(private val module: XposedModule) {
         }
     }
 
+    private fun scheduleInstalledAppsSnapshotRefresh(context: Context) {
+        synchronized(installedAppsSnapshotLock) {
+            installedAppsSnapshotRunnable?.let(featureWorkerHandler::removeCallbacks)
+            lateinit var work: Runnable
+            work = Runnable {
+                synchronized(installedAppsSnapshotLock) {
+                    if (installedAppsSnapshotRunnable !== work) return@Runnable
+                    installedAppsSnapshotRunnable = null
+                }
+                publishInstalledAppsSnapshot(context)
+            }
+            installedAppsSnapshotRunnable = work
+            // Package manager sends several package/user broadcasts during one
+            // uninstall or update. Coalesce them so a bulk operation only triggers
+            // one full multi-user snapshot rebuild after the package state settles.
+            featureWorkerHandler.postDelayed(work, 2_000L)
+        }
+    }
+
     private fun registerInstalledAppsSnapshotObserver(context: Context) {
         installUserManagerSnapshotRegistrationHook(context)
         publishInstalledAppsSnapshot(context)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(receiveContext: Context, intent: Intent) {
-                featureWorkerHandler.postDelayed({
-                    publishInstalledAppsSnapshot(context)
-                }, 1_500L)
+                if (intent.action == Intent.ACTION_PACKAGE_REMOVED &&
+                    intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+                ) return
+                scheduleInstalledAppsSnapshotRefresh(context)
             }
         }
         runCatching {
