@@ -635,18 +635,30 @@ internal class SystemServerHook(private val module: XposedModule) {
                                 // Android 17's third argument is callingSetting (PackageSetting
                                 // or SharedUserSetting), not a user id.
                                 val callingSetting = if (modern) args.getOrNull(2) else null
-                                val target = packageNameOf(args.getOrNull(targetIndex))
-                                val callerUserId = userIdFromUid(uid)
-                                val targetUserId = (args.getOrNull(userIndex) as? Int)
-                                    ?: callerUserId
-                                val callers = packagesForUid(snapshot, uid, callingSetting).also { resolved ->
-                                    if (resolved.isNotEmpty()) visibilityUidPackages[uid] = resolved
-                                }
                                 val cfg = currentConfig(context)
-                                val caller = callers.firstOrNull { name ->
-                                    target != null && VisibilityConfigCodec.shouldHide(
-                                        cfg, name, target, systemApps, callerUserId, targetUserId
-                                    )
+                                if (cfg.scope.isEmpty()) {
+                                    false
+                                } else {
+                                    val callerUserId = userIdFromUid(uid)
+                                    val callers = packagesForUid(snapshot, uid, callingSetting).also { resolved ->
+                                        if (resolved.isNotEmpty()) visibilityUidPackages[uid] = resolved
+                                    }
+                                    if (!hasCallerVisibilityRule(callers, callerUserId, cfg)) {
+                                        false
+                                    } else {
+                                        val target = packageNameOf(args.getOrNull(targetIndex))
+                                        val targetUserId = (args.getOrNull(userIndex) as? Int)
+                                            ?: callerUserId
+                                        val caller = callers.firstOrNull { name ->
+                                            target != null && VisibilityConfigCodec.shouldHide(
+                                                cfg, name, target, systemApps, callerUserId, targetUserId
+                                            )
+                                        }
+                                        if (caller != null && target != null) {
+                                            onFiltered(context, caller, target, cfg.detailLog)
+                                            true
+                                        } else false
+                                    }
                                 }
                                 if (caller != null && target != null) {
                                     onFiltered(context, caller, target, cfg.detailLog)
@@ -988,7 +1000,9 @@ internal class SystemServerHook(private val module: XposedModule) {
                     val target = args.getOrNull(packageArgIndex) as? String
                     val callingUid = args.getOrNull(callingUidArgIndex) as? Int
                     val targetUserId = args.getOrNull(targetUserArgIndex) as? Int
-                    val caller = if (target != null && callingUid != null) {
+                    val caller = if (target != null && callingUid != null &&
+                        hasVisibilityRuleForUid(callingUid, config.get(), context)
+                    ) {
                         hiddenCallerForUid(callingUid, target, targetUserId ?: userIdFromUid(callingUid), context)
                     } else null
                     if (caller != null && target != null) {
@@ -1018,9 +1032,12 @@ internal class SystemServerHook(private val module: XposedModule) {
             .setPriority(XposedInterface.PRIORITY_HIGHEST)
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
-                val args = chain.args
-                val callingUid = callingUidArgIndex?.let { args.getOrNull(it) as? Int }
+                val callingUid = callingUidArgIndex?.let { chain.args.getOrNull(it) as? Int }
                     ?: Binder.getCallingUid()
+                if (!hasVisibilityRuleForUid(callingUid, config.get(), context)) {
+                    return@intercept chain.proceed()
+                }
+                val args = chain.args
                 val targetUserId = args.getOrNull(targetUserArgIndex) as? Int
                     ?: userIdFromUid(callingUid)
                 val result = chain.proceed()
@@ -1044,8 +1061,11 @@ internal class SystemServerHook(private val module: XposedModule) {
             .setPriority(XposedInterface.PRIORITY_HIGHEST)
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
-                val args = chain.args
                 val callingUid = Binder.getCallingUid()
+                if (!hasVisibilityRuleForUid(callingUid, config.get(), context)) {
+                    return@intercept chain.proceed()
+                }
+                val args = chain.args
                 val targetUserId = args.getOrNull(targetUserArgIndex) as? Int
                     ?: userIdFromUid(callingUid)
                 val result = chain.proceed()
@@ -1087,6 +1107,9 @@ internal class SystemServerHook(private val module: XposedModule) {
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
                 val callingUid = Binder.getCallingUid()
+                if (!hasVisibilityRuleForUid(callingUid, config.get(), context)) {
+                    return@intercept chain.proceed()
+                }
                 val args = chain.args
                 val queriedUids = args.firstOrNull() as? IntArray
                 val result = chain.proceed()
@@ -1130,6 +1153,9 @@ internal class SystemServerHook(private val module: XposedModule) {
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
                 val callingUid = Binder.getCallingUid()
+                if (!hasVisibilityRuleForUid(callingUid, config.get(), context)) {
+                    return@intercept chain.proceed()
+                }
                 val targetUid = chain.args.firstOrNull() as? Int
                 val result = chain.proceed()
                 if (targetUid == null || result !is String) return@intercept result
@@ -1236,7 +1262,18 @@ internal class SystemServerHook(private val module: XposedModule) {
 
     private fun packageNameFromInfo(info: Any?, depth: Int = 0): String? {
         if (info == null || depth > 4) return null
-        if (info is String) return info.takeIf { it.contains('.') }
+        when (info) {
+            is String -> return info.takeIf { it.contains('.') }
+            is ApplicationInfo -> return info.packageName
+            is android.content.pm.PackageInfo -> return info.packageName
+            is android.content.pm.ComponentInfo -> return info.packageName
+            is android.content.ComponentName -> return info.packageName
+            is android.content.pm.ResolveInfo -> {
+                return info.activityInfo?.packageName
+                    ?: info.serviceInfo?.packageName
+                    ?: info.providerInfo?.packageName
+            }
+        }
         val type = info.javaClass
         if (type.name == "android.content.ComponentName") {
             val method = runCatching { type.getMethod("getPackageName") }.getOrNull()
@@ -1294,7 +1331,16 @@ internal class SystemServerHook(private val module: XposedModule) {
 
     private fun userIdFromInfo(info: Any?, depth: Int = 0): Int? {
         if (info == null || depth > 4) return null
-        if (info is ApplicationInfo) return userIdFromUid(info.uid)
+        val knownUid = when (info) {
+            is ApplicationInfo -> info.uid
+            is android.content.pm.PackageInfo -> info.applicationInfo?.uid
+            is android.content.pm.ComponentInfo -> info.applicationInfo?.uid
+            is android.content.pm.ResolveInfo -> info.activityInfo?.applicationInfo?.uid
+                ?: info.serviceInfo?.applicationInfo?.uid
+                ?: info.providerInfo?.applicationInfo?.uid
+            else -> null
+        }
+        if (knownUid != null && knownUid >= 0) return userIdFromUid(knownUid)
         for (fieldName in listOf(
             "applicationInfo", "serviceInfo", "activityInfo", "providerInfo",
             "resolveInfo", "mApplicationInfo", "mServiceInfo"
@@ -1327,6 +1373,25 @@ internal class SystemServerHook(private val module: XposedModule) {
             uidField?.get(info) as? Int
         }.getOrNull()
         return uid?.takeIf { it >= 0 }?.let(::userIdFromUid)
+    }
+
+    private fun hasCallerVisibilityRule(
+        callers: Array<String>,
+        callerUserId: Int,
+        cfg: VisibilityConfig
+    ): Boolean = callers.any { caller ->
+        "$callerUserId:$caller" in cfg.scope || caller in cfg.scope
+    }
+
+    private fun hasVisibilityRuleForUid(
+        callingUid: Int,
+        cfg: VisibilityConfig,
+        context: Context
+    ): Boolean {
+        if (callingUid == SYSTEM_UID || callingUid < 0 || cfg.scope.isEmpty()) return false
+        val callers = visibilityPackagesForUid(callingUid, context)
+        return callers.isNotEmpty() &&
+            hasCallerVisibilityRule(callers, userIdFromUid(callingUid), cfg)
     }
 
     private fun hiddenCallerForUid(
@@ -1425,6 +1490,9 @@ internal class SystemServerHook(private val module: XposedModule) {
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
                 val callingUid = Binder.getCallingUid()
+                if (!hasVisibilityRuleForUid(callingUid, config.get(), context)) {
+                    return@intercept chain.proceed()
+                }
                 val targetUserId = usageQueryUserId(chain.args, userIdFromUid(callingUid))
                 val result = chain.proceed()
                 runCatching {
@@ -1450,6 +1518,9 @@ internal class SystemServerHook(private val module: XposedModule) {
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
                 val callingUid = Binder.getCallingUid()
+                if (!hasVisibilityRuleForUid(callingUid, config.get(), context)) {
+                    return@intercept chain.proceed()
+                }
                 val args = chain.args
                 val target = args.firstOrNull { it is String } as? String
                 val targetUserId = args.filterIsInstance<Int>().lastOrNull()
@@ -1692,6 +1763,9 @@ internal class SystemServerHook(private val module: XposedModule) {
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
                 val callingUid = Binder.getCallingUid()
+                if (!hasVisibilityRuleForUid(callingUid, config.get(), context)) {
+                    return@intercept chain.proceed()
+                }
                 val targetUserId = chain.args.filterIsInstance<Int>().lastOrNull()
                     ?: userIdFromUid(callingUid)
                 val result = chain.proceed()
@@ -1746,9 +1820,12 @@ internal class SystemServerHook(private val module: XposedModule) {
             .setPriority(XposedInterface.PRIORITY_HIGHEST)
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
+                val callingUid = Binder.getCallingUid()
+                if (!hasVisibilityRuleForUid(callingUid, config.get(), context)) {
+                    return@intercept chain.proceed()
+                }
                 val original = chain.proceed()
                 if (original != true) return@intercept original
-                val callingUid = Binder.getCallingUid()
                 val target = chain.args.firstOrNull { it != null && it.javaClass.name == "android.content.ComponentName" }
                     ?.let(::packageNameFromInfo)
                     ?: chain.args.firstOrNull { it is String } as? String
@@ -1774,9 +1851,12 @@ internal class SystemServerHook(private val module: XposedModule) {
             .setPriority(XposedInterface.PRIORITY_HIGHEST)
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
+                val callingUid = Binder.getCallingUid()
+                if (!hasVisibilityRuleForUid(callingUid, config.get(), context)) {
+                    return@intercept chain.proceed()
+                }
                 val original = chain.proceed()
                 val result = original as? String ?: return@intercept original
-                val callingUid = Binder.getCallingUid()
                 val caller = hiddenCallerForUid(
                     callingUid, result, userIdFromUid(callingUid), context
                 )
@@ -1796,9 +1876,12 @@ internal class SystemServerHook(private val module: XposedModule) {
             .setPriority(XposedInterface.PRIORITY_HIGHEST)
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
+                val callingUid = Binder.getCallingUid()
+                if (!hasVisibilityRuleForUid(callingUid, config.get(), context)) {
+                    return@intercept chain.proceed()
+                }
                 val result = chain.proceed() ?: return@intercept null
                 val target = packageNameFromInfo(result) ?: return@intercept result
-                val callingUid = Binder.getCallingUid()
                 val caller = hiddenCallerForUid(
                     callingUid, target, userIdFromUid(callingUid), context
                 )
@@ -2960,7 +3043,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
                         val result = chain.proceed()
-                        if (wakeLockHistorySeeded.compareAndSet(false, true) &&
+                        if (currentFeatureConfig(context).wakeLockEnabled &&
+                            wakeLockHistorySeeded.compareAndSet(false, true) &&
                             !seedExistingWakeLocks(context, chain.thisObject)
                         ) {
                             wakeLockHistorySeeded.set(false)
@@ -2975,6 +3059,11 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .setPriority(XposedInterface.PRIORITY_HIGHEST)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
+                        val cfg = currentFeatureConfig(context)
+                        // PowerManager is a hot system_server path. When disabled,
+                        // pass through before reflection, wake-lock table seeding,
+                        // bookkeeping, or snapshot publication.
+                        if (!cfg.wakeLockEnabled) return@intercept chain.proceed()
                         if (wakeLockHistorySeeded.compareAndSet(false, true) &&
                             !seedExistingWakeLocks(context, chain.thisObject)
                         ) {
@@ -2988,7 +3077,6 @@ internal class SystemServerHook(private val module: XposedModule) {
                         val tag = args.getOrNull(if (modern) 3 else 2) as? String
                         val pkg = args.getOrNull(if (modern) 4 else 3) as? String
                         val uid = args.getOrNull(if (modern) 7 else 6) as? Int
-                        val cfg = currentFeatureConfig(context)
                         val valid = token != null && flags != null && !tag.isNullOrBlank() &&
                             !pkg.isNullOrBlank() && uid != null
 
