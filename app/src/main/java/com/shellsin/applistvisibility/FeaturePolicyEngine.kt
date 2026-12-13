@@ -87,11 +87,18 @@ object FeaturePolicyEngine {
             (target.key in config.smartStandbyPackages || target.packageName in config.smartStandbyPackages)
     }
 
-    fun shouldRunScreenOffCleanup(config: ThanoxFeatureConfig, app: CleanupContext): Boolean {
-        if (!config.backgroundRunningEnabled || app.isSystemOrCritical || app.hasForegroundService) return false
+    fun shouldRunScreenOffCleanup(
+        config: ThanoxFeatureConfig,
+        app: CleanupContext,
+        includeUnselected: Boolean = false,
+        allowWhenFeatureDisabled: Boolean = false
+    ): Boolean {
+        if ((!config.backgroundRunningEnabled && !allowWhenFeatureDisabled) ||
+            app.isSystemOrCritical || app.hasForegroundService
+        ) return false
         val key = app.packageRef.key
         if (key in config.backgroundRunningKeep || app.packageRef.packageName in config.backgroundRunningKeep) return false
-        if (key !in config.backgroundRunningCleanup &&
+        if (!includeUnselected && key !in config.backgroundRunningCleanup &&
             app.packageRef.packageName !in config.backgroundRunningCleanup
         ) return false
         if (config.skipForeground && app.isForeground) return false
