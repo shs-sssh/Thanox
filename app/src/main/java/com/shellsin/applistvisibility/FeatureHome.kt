@@ -1596,6 +1596,34 @@ private val appOpModes = listOf(
 
 private data class AppOpMode(val value: Int, val label: String)
 
+private fun loadDeclaredServiceClassNames(
+    context: android.content.Context,
+    packageName: String,
+    userId: Int
+): List<String> = runCatching {
+    val userContext = if (android.os.Process.myUid() / 100_000 == userId) {
+        context
+    } else {
+        val userHandleClass = Class.forName("android.os.UserHandle")
+        val userHandle = userHandleClass.getDeclaredMethod(
+            "of", Int::class.javaPrimitiveType
+        ).apply { isAccessible = true }.invoke(null, userId)
+        android.content.Context::class.java.getDeclaredMethod(
+            "createContextAsUser",
+            userHandleClass,
+            Int::class.javaPrimitiveType
+        ).apply { isAccessible = true }.invoke(context, userHandle, 0) as android.content.Context
+    }
+    @Suppress("DEPRECATION")
+    userContext.packageManager.getPackageInfo(
+        packageName,
+        PackageManager.GET_SERVICES
+    ).services.orEmpty()
+        .mapNotNull { it.name?.takeIf(String::isNotBlank) }
+        .distinct()
+        .sorted()
+}.getOrDefault(emptyList())
+
 @Composable
 private fun AppFeatureDetailScreen(
     entry: FeatureEntry,
@@ -1617,10 +1645,18 @@ private fun AppFeatureDetailScreen(
         )
     }
     var appOps by remember(app.key) { mutableStateOf<List<AppOpItem>>(emptyList()) }
+    var standbyServiceNames by remember(app.key) { mutableStateOf<List<String>>(emptyList()) }
     var scopeMessage by remember(app.key) { mutableStateOf("") }
 
     LaunchedEffect(app.key, entry) {
-        if (entry == FeatureEntry.PERMISSIONS) appOps = declaredAppOps(context, app.packageName, app.fullUid, app.userId)
+        if (entry == FeatureEntry.PERMISSIONS) {
+            appOps = declaredAppOps(context, app.packageName, app.fullUid, app.userId)
+        }
+        if (entry == FeatureEntry.SMART_STANDBY) {
+            standbyServiceNames = withContext(Dispatchers.IO) {
+                loadDeclaredServiceClassNames(context, app.packageName, app.userId)
+            }
+        }
     }
 
     fun update(next: ThanoxFeatureConfig) {
@@ -1780,6 +1816,48 @@ private fun AppFeatureDetailScreen(
                         })
                     }
                     Text("后台操作由全局选项控制。建议先只启用“标记为非活跃”，再逐项测试停止服务。")
+                    Text("服务保留例外", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "勾选的具体服务不会被乖巧模式停止，也不会被解绑。例外按当前用户空间单独保存。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (standbyServiceNames.isEmpty()) {
+                        Text("未读取到该应用在当前用户空间声明的 Service。")
+                    } else {
+                        standbyServiceNames.forEach { serviceClass ->
+                            val exceptionKey = "${app.userId}:${app.packageName}/$serviceClass"
+                            val excepted = exceptionKey in config.standbyServiceExceptions
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        serviceClass.removePrefix(app.packageName),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Text(
+                                        "${app.packageName}/$serviceClass",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = excepted,
+                                    onCheckedChange = { enabled ->
+                                        update(config.copy(
+                                            standbyServiceExceptions = if (enabled) {
+                                                config.standbyServiceExceptions + exceptionKey
+                                            } else {
+                                                config.standbyServiceExceptions - exceptionKey
+                                            }
+                                        ))
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
                 FeatureEntry.WAKE_LOCK -> {
                     val wakeRules = config.wakeLockRules[app.key].orEmpty()
