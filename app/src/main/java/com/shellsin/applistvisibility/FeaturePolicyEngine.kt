@@ -19,8 +19,7 @@ object FeaturePolicyEngine {
         val targetHasAccessibilityService: Boolean = false,
         val isDefaultIme: Boolean = false,
         val isDefaultSmsApp: Boolean = false,
-        val targetComponentEnabled: Boolean = true,
-        val targetInSmartStandby: Boolean = false
+        val targetComponentEnabled: Boolean = true
     )
 
     data class CleanupContext(
@@ -46,8 +45,6 @@ object FeaturePolicyEngine {
 
         val key = request.target.key
         if (key in config.backgroundStartAllowed || request.target.packageName in config.backgroundStartAllowed) return false
-        if (request.targetInSmartStandby) return true
-
         val callerPackages = request.callerPackages + listOfNotNull(request.callerPackage)
         val rule = config.backgroundStartRules.asSequence()
             .filterNot { it in config.backgroundStartDisabledRules }
@@ -76,14 +73,15 @@ object FeaturePolicyEngine {
         target: PackageUser,
         isFromBackground: Boolean,
         targetIsForeground: Boolean,
-        targetIsSystemOrCritical: Boolean = false
+        targetIsSystemOrCritical: Boolean = false,
+        isServiceStart: Boolean = false
     ): Boolean {
         if (!config.backgroundStartEnabled || !isFromBackground || targetIsForeground ||
             targetIsSystemOrCritical
         ) return false
         if (target.key in config.backgroundStartAllowed || target.packageName in config.backgroundStartAllowed) return false
         if (target.key in config.backgroundStartBlocked || target.packageName in config.backgroundStartBlocked) return true
-        return config.smartStandbyEnabled && config.standbyBlockServiceRestart &&
+        return isServiceStart && config.smartStandbyEnabled && config.standbyBlockServiceRestart &&
             (target.key in config.smartStandbyPackages || target.packageName in config.smartStandbyPackages)
     }
 
