@@ -2238,17 +2238,27 @@ internal class SystemServerHook(private val module: XposedModule) {
 
     private fun contextForUser(context: Context, userId: Int): Context =
         runCatching {
-            val handle = android.os.UserHandle.of(userId)
-            Context::class.java.getMethod(
+            val userHandleClass = Class.forName("android.os.UserHandle")
+            val handle = userHandleClass.getDeclaredMethod(
+                "of", Int::class.javaPrimitiveType
+            ).apply { isAccessible = true }.invoke(null, userId)
+            Context::class.java.getDeclaredMethod(
                 "createContextAsUser",
-                android.os.UserHandle::class.java,
+                userHandleClass,
                 Int::class.javaPrimitiveType
-            ).invoke(context, handle, 0) as Context
+            ).apply { isAccessible = true }.invoke(context, handle, 0) as Context
         }.getOrDefault(context)
 
     private fun secureSettingForUser(context: Context, key: String, userId: Int): String? =
         runCatching {
-            android.provider.Settings.Secure.getStringForUser(context.contentResolver, key, userId)
+            val secureClass = Class.forName("android.provider.Settings\$Secure")
+            secureClass.getDeclaredMethod(
+                "getStringForUser",
+                android.content.ContentResolver::class.java,
+                String::class.java,
+                Int::class.javaPrimitiveType
+            ).apply { isAccessible = true }
+                .invoke(null, context.contentResolver, key, userId) as? String
         }.getOrNull()
 
     private fun hasEnabledAccessibilityService(context: Context, packageName: String, userId: Int): Boolean {
