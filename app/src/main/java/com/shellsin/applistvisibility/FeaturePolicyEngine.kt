@@ -144,6 +144,17 @@ object FeaturePolicyEngine {
         return true
     }
 
+    fun hasStandbyServiceExceptions(
+        config: ThanoxFeatureConfig,
+        packageRef: PackageUser
+    ): Boolean {
+        val prefix = packageRef.key + "/"
+        val legacyPrefix = packageRef.packageName + "/"
+        return config.standbyServiceExceptions.any {
+            it.startsWith(prefix) || it.startsWith(legacyPrefix)
+        }
+    }
+
     fun isStandbyServiceExcepted(
         config: ThanoxFeatureConfig,
         packageRef: PackageUser,
