@@ -3,6 +3,9 @@ package com.shellsin.applistvisibility
 import android.app.Application
 import android.content.Context
 import android.util.Log
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.CopyOnWriteArraySet
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 
@@ -26,11 +29,28 @@ object ThanoxRemoteConfig {
     private const val REMOTE_GROUP = "thanox"
     @Volatile private var service: XposedService? = null
     @Volatile private var pendingJson: String? = null
+    private val connectionListeners = CopyOnWriteArraySet<(Boolean) -> Unit>()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun isConnected(): Boolean = service != null
 
+    fun addConnectionListener(listener: (Boolean) -> Unit): () -> Unit {
+        connectionListeners += listener
+        listener(isConnected())
+        return { connectionListeners -= listener }
+    }
+
+    private fun notifyConnectionChanged(connected: Boolean) {
+        val notify = Runnable { connectionListeners.forEach { listener ->
+            runCatching { listener(connected) }
+        } }
+        if (Looper.myLooper() == Looper.getMainLooper()) notify.run()
+        else mainHandler.post(notify)
+    }
+
     fun attach(context: Context, connected: XposedService) {
         service = connected
+        notifyConnectionChanged(true)
         val stored = context.createDeviceProtectedStorageContext()
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString("feature_config", null)
@@ -39,7 +59,10 @@ object ThanoxRemoteConfig {
     }
 
     fun detach(disconnected: XposedService) {
-        if (service === disconnected) service = null
+        if (service === disconnected) {
+            service = null
+            notifyConnectionChanged(false)
+        }
     }
 
     fun publish(json: String) {
