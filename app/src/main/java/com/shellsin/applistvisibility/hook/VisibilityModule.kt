@@ -4,7 +4,6 @@ import android.util.Log
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import com.shellsin.applistvisibility.ThanoxFeatureConfigCodec
-import com.shellsin.applistvisibility.FeaturePolicyEngine
 import github.tornaco.android.thanos.services.xposed.XposedRuntime
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
@@ -33,10 +32,7 @@ class VisibilityModule : XposedModule() {
             val packageKey = "$userId:$pkg"
             val hasIdentityProfile = config.privacyEnabled &&
                 (packageKey in config.identityProfileByPackage || pkg in config.identityProfileByPackage)
-            val blocksSensors = FeaturePolicyEngine.shouldBlockSensors(
-                config, com.shellsin.applistvisibility.PackageUser(pkg, userId)
-            )
-            if (hasIdentityProfile || blocksSensors) {
+            if (hasIdentityProfile || config.sensorBlockEnabled) {
                 AppProcessHooks(this, pkg, config).install(param.defaultClassLoader)
             }
         }.onFailure { log(Log.WARN, TAG, "App-process hook failed open for $pkg: $it") }
