@@ -201,7 +201,9 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                 if (onBack != null) TextButton(onClick = onBack) { Text("返回") }
                 Text("隐藏应用列表", style = MaterialTheme.typography.headlineSmall)
             }
-            Text(if (ConfigStore.isHookActive(context)) "system_server Hook：上次初始化成功" else "system_server Hook：尚未确认初始化成功")
+            if (!ConfigStore.isHookActive(context)) {
+                Text("system_server Hook：尚未确认初始化成功", style = MaterialTheme.typography.bodySmall)
+            }
             Text(
                 when {
                     snapshotStatus.userIds.isEmpty() -> "用户空间枚举：尚未获得 system_server 快照"
