@@ -41,6 +41,7 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -48,6 +49,7 @@ internal class SystemServerHook(private val module: XposedModule) {
     private val config = AtomicReference(VisibilityConfig())
     private val featureConfig = AtomicReference(ThanoxFeatureConfig())
     private val filterCount = AtomicInteger(0)
+    private val manualCleanupRequestScheduled = AtomicLong(0L)
     private val visibilityUidPackages = ConcurrentHashMap<Int, Array<String>>()
     private val visibilityHookActive = ThreadLocal<Boolean>()
     private val visibilityHookedMethods = ConcurrentHashMap.newKeySet<String>()
@@ -2993,37 +2995,57 @@ internal class SystemServerHook(private val module: XposedModule) {
         }.onFailure { log(Log.WARN, "Unable to register screen state receiver: $it"); throw it }
     }
 
-    private fun runBackgroundCleanup(context: Context) {
+    private fun runBackgroundCleanup(context: Context, manualRequestId: Long? = null) {
         val cfg = currentFeatureConfig(context)
-        if (!cfg.backgroundRunningEnabled) return
-        runCatching {
+        val manual = manualRequestId != null
+
+        fun finish(message: String) {
+            log(if (manual && message.startsWith("一键清理失败")) Log.ERROR else Log.INFO, message)
+            manualRequestId?.let { requestId -> publishCleanupStatus(context, requestId, message) }
+        }
+
+        if (!cfg.backgroundRunningEnabled && !manual) return
+
+        try {
             val activityManager = context.getSystemService(ActivityManager::class.java)
                 ?: error("ActivityManager unavailable")
             val notifications = if (cfg.skipNotifications) activeNotificationKeys(context) else emptySet()
             if (cfg.skipNotifications && notifications == null) {
-                log(Log.WARN, "Skip cleanup pass: notification state unavailable")
-                return@runCatching
+                finish("一键清理未执行：无法读取通知状态，已按保护策略停止本次清理。")
+                return
             }
             val recent = if (cfg.skipRecentTasks) recentTaskKeys(context, androidUserIds(context)) else emptySet()
             if (cfg.skipRecentTasks && recent == null) {
-                log(Log.WARN, "Skip cleanup pass: recent-task state unavailable")
-                return@runCatching
+                finish("一键清理未执行：无法读取最近任务状态，已按保护策略停止本次清理。")
+                return
             }
             val audioUids = activeAudioFocusUids(context)
             if (cfg.skipAudioFocus && audioUids == null) {
-                log(Log.WARN, "Skip cleanup pass: active-audio state unavailable")
-                return@runCatching
+                finish("一键清理未执行：无法读取音频焦点状态，已按保护策略停止本次清理。")
+                return
             }
             val vpnUids = if (cfg.skipVpn) activeVpnUids(context) else emptySet()
             if (cfg.skipVpn && vpnUids == null) {
-                log(Log.WARN, "Skip cleanup pass: VPN owner state unavailable")
-                return@runCatching
+                finish("一键清理未执行：无法读取 VPN 状态，已按保护策略停止本次清理。")
+                return
             }
-            val processes = activityManager.runningAppProcesses ?: return@runCatching
+
+            val processes = activityManager.runningAppProcesses
+            if (processes == null) {
+                finish("一键清理未执行：系统未返回运行进程列表。")
+                return
+            }
+
+            var candidates = 0
             var cleaned = 0
+            var failed = 0
+            val visited = HashSet<String>()
             processes.filter { it.uid >= 10_000 }.forEach { process ->
                 val userId = userIdFromUid(process.uid)
-                process.pkgList.orEmpty().forEach { pkg ->
+                process.pkgList.orEmpty().forEach packageLoop@{ pkg ->
+                    val key = "$userId:$pkg"
+                    if (!visited.add(key)) return@packageLoop
+
                     val state = FeaturePolicyEngine.CleanupContext(
                         packageRef = PackageUser(pkg, userId),
                         isForeground = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE,
@@ -3034,14 +3056,49 @@ internal class SystemServerHook(private val module: XposedModule) {
                         isSystemOrCritical = isSystemOrCritical(context, process.uid, pkg),
                         hasForegroundService = process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
                     )
-                    if (FeaturePolicyEngine.shouldRunScreenOffCleanup(cfg, state)) {
-                        forceStopPackage(pkg, userId)
-                        cleaned++
-                    }
+                    val eligible = FeaturePolicyEngine.shouldRunScreenOffCleanup(
+                        cfg,
+                        state,
+                        includeUnselected = manual,
+                        allowWhenFeatureDisabled = manual
+                    )
+                    if (!eligible) return@packageLoop
+
+                    candidates++
+                    runCatching { forceStopPackage(pkg, userId) }
+                        .onSuccess { cleaned++ }
+                        .onFailure {
+                            failed++
+                            log(Log.WARN, "Unable to stop background app $key: $it")
+                        }
                 }
             }
-            log(Log.INFO, "Screen-off cleanup pass finished; packages requested=$cleaned")
-        }.onFailure { log(Log.ERROR, "Screen-off cleanup failed safely: $it") }
+
+            val message = if (manual) {
+                "一键清理完成：符合条件 $candidates 个，已提交停止 $cleaned 个，失败 $failed 个。"
+            } else {
+                "息屏后台清理完成：已提交停止 $cleaned 个应用。"
+            }
+            finish(message)
+        } catch (error: Throwable) {
+            log(Log.ERROR, "Screen-off cleanup failed safely: $error")
+            finish("一键清理失败：${error.javaClass.simpleName} ${error.message.orEmpty()}".trim())
+        }
+    }
+
+    private fun publishCleanupStatus(context: Context, requestId: Long, message: String) {
+        runCatching {
+            val extras = android.os.Bundle().apply {
+                putLong("requestId", requestId)
+                putString("message", message)
+            }
+            val result = context.contentResolver.call(
+                ConfigStore.CONFIG_URI, "setCleanupStatus", null, extras
+            )
+            check(result?.getBoolean("ok") == true) {
+                result?.getString("error") ?: "Unable to publish cleanup result"
+            }
+        }.onFailure { log(Log.WARN, "Unable to publish one-time cleanup result: $it") }
     }
 
     private fun resolveAllUserIds(context: Context): List<Int> {
@@ -3303,15 +3360,21 @@ internal class SystemServerHook(private val module: XposedModule) {
         runCatching {
             val result = context.contentResolver.call(ConfigStore.CONFIG_URI, "getFeatureConfig", null, null)
             val next = ThanoxFeatureConfigCodec.decode(result?.getString("json"))
-            val wasLoaded = featureConfigLoaded
-            val previous = featureConfig.getAndSet(next)
+            featureConfig.set(next)
             featureConfigLoaded = true
-            if (wasLoaded && next.manualCleanupRequestId > previous.manualCleanupRequestId) {
-                if (next.backgroundRunningEnabled) {
-                    featureWorkerHandler.post { runBackgroundCleanup(context) }
-                    log(Log.INFO, "Manual one-tap background cleanup requested")
-                } else {
-                    log(Log.INFO, "Ignored one-tap cleanup: background-running feature disabled")
+
+            val requestId = next.manualCleanupRequestId
+            if (requestId > 0L) {
+                val status = context.contentResolver.call(ConfigStore.CONFIG_URI, "getCleanupStatus", null, null)
+                val completedId = status?.getLong("requestId", 0L) ?: 0L
+                val scheduled = manualCleanupRequestScheduled.get()
+                if (requestId > completedId && requestId > scheduled &&
+                    manualCleanupRequestScheduled.compareAndSet(scheduled, requestId)
+                ) {
+                    featureWorkerHandler.post {
+                        runBackgroundCleanup(context, requestId)
+                    }
+                    log(Log.INFO, "Manual one-time cleanup queued: requestId=$requestId")
                 }
             }
         }.onFailure { log(Log.WARN, "Feature config read failed; will retry: $it") }
