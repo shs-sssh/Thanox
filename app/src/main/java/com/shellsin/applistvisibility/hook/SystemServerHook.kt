@@ -2150,8 +2150,11 @@ internal class SystemServerHook(private val module: XposedModule) {
                         val callerUid = chain.args.getOrNull(4) as? Int ?: return@intercept result
                         val packageName = serviceInfo.packageName
                         val cfg = currentFeatureConfig(context)
+                        val serviceExcepted = FeaturePolicyEngine.isStandbyServiceExcepted(
+                            cfg, PackageUser(packageName, userId), serviceInfo.name.orEmpty()
+                        )
                         val blockedByStandby = cfg.smartStandbyEnabled && cfg.standbyBlockServiceRestart &&
-                            "$userId:$packageName" in standbyBlockedPackages
+                            "$userId:$packageName" in standbyBlockedPackages && !serviceExcepted
                         if (!cfg.backgroundStartEnabled && !blockedByStandby) return@intercept result
                         val uid = serviceInfo.applicationInfo?.uid
                         val running = context.getSystemService(ActivityManager::class.java)?.runningAppProcesses.orEmpty()
@@ -2340,15 +2343,21 @@ internal class SystemServerHook(private val module: XposedModule) {
                             }
                         }
                         val userId = userIdIndex?.let { args.getOrNull(it) as? Int }
-                        val target = intent?.component?.packageName ?: intent?.getPackage()
-                            ?: if (intent != null && userId != null) resolveServicePackageAsUser(context, intent, userId)
-                            else null
+                        val resolvedComponent = intent?.component ?: if (intent != null && userId != null) {
+                            resolveServiceComponentAsUser(context, intent, userId)
+                        } else null
+                        val target = resolvedComponent?.packageName ?: intent?.getPackage()
                         val cfg = currentFeatureConfig(context)
                         val key = if (target.isNullOrBlank() || userId == null) "" else "$userId:$target"
+                        val serviceExcepted = !target.isNullOrBlank() && userId != null &&
+                            resolvedComponent != null && FeaturePolicyEngine.isStandbyServiceExcepted(
+                                cfg, PackageUser(target, userId), resolvedComponent.className
+                            )
                         val selectedForStandby = !target.isNullOrBlank() &&
                             (target in cfg.smartStandbyPackages || "$userId:$target" in cfg.smartStandbyPackages)
                         if (cfg.smartStandbyEnabled && cfg.standbyBlockServiceRestart &&
-                            selectedForStandby && key.isNotBlank() && key in standbyBlockedPackages
+                            selectedForStandby && key.isNotBlank() && key in standbyBlockedPackages &&
+                            !serviceExcepted
                         ) {
                             log(Log.INFO, "Blocked background service restart: $key")
                             null
@@ -2360,6 +2369,24 @@ internal class SystemServerHook(private val module: XposedModule) {
             log(Log.INFO, "Smart-standby service restart hooks installed: ${methods.size}")
         }.onFailure { log(Log.WARN, "Smart-standby service restart hook unavailable: $it"); throw it }
     }
+
+    private fun resolveServiceComponentAsUser(
+        context: Context,
+        intent: Intent,
+        userId: Int
+    ): android.content.ComponentName? = runCatching {
+        val method = context.packageManager.javaClass.methods.firstOrNull {
+            it.name == "resolveServiceAsUser" && it.parameterTypes.size == 3 &&
+                it.parameterTypes[0] == Intent::class.java &&
+                it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                it.parameterTypes[2] == Int::class.javaPrimitiveType
+        }
+        val resolved = method?.invoke(context.packageManager, intent, 0, userId)
+            as? android.content.pm.ResolveInfo
+        resolved?.serviceInfo?.let {
+            android.content.ComponentName(it.packageName, it.name)
+        }
+    }.getOrNull()
 
     private fun resolveServicePackageAsUser(context: Context, intent: Intent, userId: Int): String? =
         runCatching {
