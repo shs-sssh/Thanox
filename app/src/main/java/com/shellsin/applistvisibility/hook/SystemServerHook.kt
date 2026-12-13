@@ -1934,8 +1934,6 @@ internal class SystemServerHook(private val module: XposedModule) {
                                     } ?: true
                                     val systemCaller = callerUid < 10_000 && callerUid != 0 && callerUid != 2000 &&
                                         method.name == "checkStartActivity"
-                                    val standbyRestartBlocked = cfg.smartStandbyEnabled && cfg.standbyBlockServiceRestart &&
-                                        "$userId:$target" in standbyBlockedPackages
                                     FeaturePolicyEngine.shouldBlockBackgroundStart(
                                         cfg,
                                         FeaturePolicyEngine.StartRequest(
@@ -1954,8 +1952,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                                             targetHasAccessibilityService = hasEnabledAccessibilityService(context, target, userId),
                                             isDefaultIme = isDefaultInputMethod(context, target, userId),
                                             isDefaultSmsApp = isDefaultSmsApplication(context, target, userId),
-                                            targetComponentEnabled = componentEnabled,
-                                            targetInSmartStandby = standbyRestartBlocked
+                                            targetComponentEnabled = componentEnabled
                                         )
                                     )
                                 }.also { shouldBlock ->
@@ -2040,10 +2037,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                                         targetProcessRunning = process != null,
                                         targetHasAccessibilityService = hasEnabledAccessibilityService(context, packageName, userId),
                                         isDefaultIme = isDefaultInputMethod(context, packageName, userId),
-                                        isDefaultSmsApp = isDefaultSmsApplication(context, packageName, userId),
-                                        targetInSmartStandby = cfg.smartStandbyEnabled &&
-                                            cfg.standbyBlockServiceRestart &&
-                                            "$userId:$packageName" in standbyBlockedPackages
+                                        isDefaultSmsApp = isDefaultSmsApplication(context, packageName, userId)
                                     )
                                 )
                                 if (!blocked) markAllowedProcessStart(packageName, userId)
@@ -2184,8 +2178,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                                 targetProcessRunning = process != null,
                                 targetHasAccessibilityService = hasEnabledAccessibilityService(context, packageName, userId),
                                 isDefaultIme = isDefaultInputMethod(context, packageName, userId),
-                                isDefaultSmsApp = isDefaultSmsApplication(context, packageName, userId),
-                                targetInSmartStandby = blockedByStandby
+                                isDefaultSmsApp = isDefaultSmsApplication(context, packageName, userId)
                             )
                         )
                         if (denied) {
@@ -2239,12 +2232,20 @@ internal class SystemServerHook(private val module: XposedModule) {
                                         process.uid == info.uid &&
                                             process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
                                     }
+                                val hostingRecord = chain.args.getOrNull(4)
+                                val hostingType = runCatching {
+                                    val getter = hostingRecord?.javaClass?.methods?.firstOrNull {
+                                        it.name == "getType" && it.parameterTypes.isEmpty()
+                                    }
+                                    getter?.invoke(hostingRecord) as? String
+                                }.getOrNull() ?: readStringField(hostingRecord, "mHostingType")
                                 val priorDecisionAllowed = consumeAllowedProcessStart(info.packageName, userId)
                                 !priorDecisionAllowed && FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
                                     currentFeatureConfig(context),
                                     PackageUser(info.packageName, userId),
                                     isFromBackground = true,
-                                    targetIsForeground = isForeground
+                                    targetIsForeground = isForeground,
+                                    isServiceStart = hostingType == "service"
                                 )
                             }
                         }.onFailure {
