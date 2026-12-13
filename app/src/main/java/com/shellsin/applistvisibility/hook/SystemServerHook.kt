@@ -2308,6 +2308,13 @@ internal class SystemServerHook(private val module: XposedModule) {
                 .setPriority(XposedInterface.PRIORITY_HIGHEST)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept { chain ->
+                    val cfg = currentFeatureConfig(context)
+                    val needsBackgroundPolicy = cfg.backgroundStartEnabled
+                    val needsStandbyPolicy = cfg.smartStandbyEnabled &&
+                        cfg.standbyBlockServiceRestart && standbyBlockedPackages.isNotEmpty()
+                    if (!needsBackgroundPolicy && !needsStandbyPolicy) {
+                        return@intercept chain.proceed()
+                    }
                     val intent = chain.args.firstOrNull() as? Intent
                     val rawResult = chain.proceed()
                     val result = rawResult as? android.content.pm.ResolveInfo ?: return@intercept rawResult
@@ -2317,7 +2324,6 @@ internal class SystemServerHook(private val module: XposedModule) {
                         val userId = chain.args.getOrNull(3) as? Int ?: return@intercept result
                         val callerUid = chain.args.getOrNull(4) as? Int ?: return@intercept result
                         val packageName = serviceInfo.packageName
-                        val cfg = currentFeatureConfig(context)
                         val serviceExcepted = FeaturePolicyEngine.isStandbyServiceExcepted(
                             cfg, PackageUser(packageName, userId), serviceInfo.name.orEmpty()
                         )
@@ -2399,6 +2405,13 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .setPriority(XposedInterface.PRIORITY_HIGHEST)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
+                        val policy = currentFeatureConfig(context)
+                        val backgroundPolicyActive = policy.backgroundStartEnabled
+                        val standbyPolicyActive = policy.smartStandbyEnabled &&
+                            policy.standbyBlockServiceRestart && policy.smartStandbyPackages.isNotEmpty()
+                        if (!backgroundPolicyActive && !standbyPolicyActive) {
+                            return@intercept chain.proceed()
+                        }
                         val blocked = runCatching {
                             val info = chain.args.getOrNull(1) as? ApplicationInfo
                             val intentFlags = chain.args.getOrNull(3) as? Int
@@ -2424,7 +2437,6 @@ internal class SystemServerHook(private val module: XposedModule) {
                                     }.getOrNull() ?: readStringField(record, "mHostingType")
                                 }
                                 val target = PackageUser(info.packageName, userId)
-                                val policy = currentFeatureConfig(context)
                                 val priorDecisionAllowed = consumeAllowedProcessStart(info.packageName, userId, hostingType)
                                 val backgroundStartBlocked = !priorDecisionAllowed &&
                                     FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
@@ -2540,6 +2552,12 @@ internal class SystemServerHook(private val module: XposedModule) {
                 module.hook(method)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
+                        val cfg = currentFeatureConfig(context)
+                        if (!cfg.smartStandbyEnabled || !cfg.standbyBlockServiceRestart ||
+                            standbyBlockedPackages.isEmpty()
+                        ) {
+                            return@intercept chain.proceed()
+                        }
                         val blocked = runCatching {
                             val args = chain.args
                             val intent = args.firstOrNull { it is Intent } as? Intent
@@ -2561,7 +2579,6 @@ internal class SystemServerHook(private val module: XposedModule) {
                                 resolveServiceComponentAsUser(context, intent, userId)
                             } else null
                             val target = resolvedComponent?.packageName ?: intent?.getPackage()
-                            val cfg = currentFeatureConfig(context)
                             val key = if (target.isNullOrBlank() || userId == null) "" else "$userId:$target"
                             val targetRef = if (!target.isNullOrBlank() && userId != null) {
                                 PackageUser(target, userId)
@@ -2928,9 +2945,10 @@ internal class SystemServerHook(private val module: XposedModule) {
                 module.hook(method)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
-                        val result = chain.proceed()
                         val cfg = currentFeatureConfig(context)
-                        if (!cfg.shortcutCleanerEnabled || result == null) {
+                        if (!cfg.shortcutCleanerEnabled) return@intercept chain.proceed()
+                        val result = chain.proceed()
+                        if (result == null) {
                             result
                         } else {
                             val args = chain.args
@@ -3010,13 +3028,15 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .setPriority(XposedInterface.PRIORITY_HIGHEST)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
+                        val cfg = currentFeatureConfig(context)
+                        if (!cfg.appOpsEnabled) return@intercept chain.proceed()
                         val args = chain.args
                         val op = args.getOrNull(0) as? Int
                         val uid = args.getOrNull(1) as? Int
                         val pkg = args.getOrNull(2) as? String
                         val mode = if (op != null && uid != null && !pkg.isNullOrBlank()) {
                             FeaturePolicyEngine.appOpMode(
-                                currentFeatureConfig(context),
+                                cfg,
                                 PackageUser(pkg, userIdFromUid(uid)),
                                 canonicalAppOp(op)
                             )
