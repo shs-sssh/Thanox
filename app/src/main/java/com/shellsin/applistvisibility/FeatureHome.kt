@@ -1225,7 +1225,7 @@ private fun PermissionOperationsScreen(
                         expanded = batchModeExpanded,
                         onDismissRequest = { batchModeExpanded = false }
                     ) {
-                        listOf(0 to "允许", 1 to "忽略", 2 to "拒绝", 3 to "默认").forEach { (mode, label) ->
+                        appOpModes.map { it.value to it.label }.forEach { (mode, label) ->
                             DropdownMenuItem(
                                 text = { Text(label) },
                                 onClick = {
@@ -1249,33 +1249,8 @@ private fun PermissionOperationsScreen(
                         val currentMode = configured ?: runCatching {
                             appOpsManager?.checkOpNoThrow(op.name, app.fullUid, app.packageName) ?: 3
                         }.getOrDefault(3)
-                        val requestedPermissions = remember(app.key) {
-                            runCatching {
-                                @Suppress("DEPRECATION")
-                                context.packageManager.getPackageInfo(
-                                    app.packageName,
-                                    PackageManager.GET_PERMISSIONS
-                                ).requestedPermissions.orEmpty().toSet()
-                            }.getOrDefault(emptySet())
-                        }
-                        val backgroundPermission = when (op.permission) {
-                            android.Manifest.permission.ACCESS_FINE_LOCATION,
-                            android.Manifest.permission.ACCESS_COARSE_LOCATION ->
-                                "android.permission.ACCESS_BACKGROUND_LOCATION"
-                            "android.permission.BODY_SENSORS" ->
-                                "android.permission.BODY_SENSORS_BACKGROUND"
-                            else -> null
-                        }
-                        val supportsForeground = backgroundPermission != null &&
-                            backgroundPermission in requestedPermissions
-                        val modeLabels = buildList {
-                            add(0 to "允许")
-                            if (supportsForeground) add(4 to "仅使用期间允许")
-                            add(1 to "忽略")
-                            add(2 to "拒绝")
-                            add(3 to "默认")
-                        }
-                        var expanded by remember(app.packageName, op.code) { mutableStateOf(false) }
+                        val modeLabels = appOpModes.map { it.value to it.label }
+                        var expanded by remember(app.key, op.code) { mutableStateOf(false) }
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -1302,7 +1277,7 @@ private fun PermissionOperationsScreen(
                                         DropdownMenuItem(
                                             text = { Text(label) },
                                             onClick = {
-                                                val rows = config.appOps[app.packageName].orEmpty()
+                                                val rows = config.appOps[app.key].orEmpty()
                                                     .filterNot { it.op == op.code } + AppOpRule(op.code, mode)
                                                 onSave(config.copy(appOpsEnabled = true, appOps = config.appOps + (app.key to rows)))
                                                 expanded = false
