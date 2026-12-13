@@ -2182,12 +2182,16 @@ private fun PrivacySettingsScreen(
             identityProfiles = profiles,
             identityProfileByPackage = mapping
         ))
+        val reloadHint = "首次绑定或刚授予作用域的应用，需要强制停止后重新打开以安装应用级 Hook；已加载 Hook 的应用修改伪装值后会自动刷新。"
         selectedPackages.forEach { pkg ->
-            ThanoxRemoteConfig.requestScope(pkg.substringAfter(':')) { _, result ->
-                message = if (result.isNotBlank()) result else "作用域请求已提交"
+            ThanoxRemoteConfig.requestScope(pkg.substringAfter(':')) { approved, result ->
+                val scopeResult = result.ifBlank {
+                    if (approved) "作用域已授权" else "作用域请求已提交"
+                }
+                message = "$scopeResult。$reloadHint"
             }
         }
-        message = "身份配置已保存；已选择应用的作用域请求已提交"
+        message = "身份配置已保存；$reloadHint"
     }
 
     Scaffold(
