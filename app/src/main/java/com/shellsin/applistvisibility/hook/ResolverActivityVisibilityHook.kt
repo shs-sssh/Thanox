@@ -132,7 +132,8 @@ internal class ResolverActivityVisibilityHook(private val module: XposedModule) 
             .flatMap { it.declaredMethods.asSequence() }
             .firstOrNull {
                 it.name == "getResolveInfoAt" &&
-                    it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
+                    it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == Int::class.javaPrimitiveType
             }
         if (countMethod != null && resolveMethod != null) {
             return runCatching {
@@ -201,7 +202,7 @@ internal class ResolverActivityVisibilityHook(private val module: XposedModule) 
                 .map { it.packageName }
                 .toSet()
         }.getOrDefault(emptySet())
-        if (loaded.isNotEmpty()) systemApps.compareAndSet(emptySet(), loaded)
+        if (loaded.isNotEmpty()) systemApps.compareAndSet(systemApps.get(), loaded)
         return systemApps.get().ifEmpty { loaded }
     }
 
