@@ -2150,7 +2150,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         val hidden = runCatching {
                             val uid = Binder.getCallingUid()
                             val target = chain.args.firstOrNull { it is String } as? String
-                            val callers = packagesForUid(null, uid)
+                            val callers = visibilityPackagesForUid(uid, context)
                             val cfg = currentConfig(context)
                             val targetUserId = chain.args.filterIsInstance<Int>().lastOrNull()
                                 ?: userIdFromUid(uid)
@@ -2199,7 +2199,11 @@ internal class SystemServerHook(private val module: XposedModule) {
                             cfg.forceMountData &&
                                 changeId == APP_DATA_ISOLATION_CHANGE_ID &&
                                 appInfo != null &&
-                                packagesForUid(null, appInfo.uid).any { it in cfg.scope.keys } &&
+                                hasCallerVisibilityRule(
+                                    visibilityPackagesForUid(appInfo.uid, context),
+                                    userIdFromUid(appInfo.uid),
+                                    cfg
+                                ) &&
                                 readSystemProperty(APP_DATA_ISOLATION_PROPERTY, true)
                         }.onFailure {
                             log(Log.ERROR, "PlatformCompat hook decision failed open: $it")
