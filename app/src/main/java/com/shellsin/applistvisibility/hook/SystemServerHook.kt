@@ -1932,8 +1932,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                                                 state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
                                         }.getOrDefault(true)
                                     } ?: true
-                                    val systemCaller = callerUid < 10_000 && callerUid != 0 && callerUid != 2000 &&
-                                        method.name == "checkStartActivity"
+                                    val systemCaller = callerUid < 10_000 &&
+                                        callerUid != 0 && callerUid != 2000
                                     FeaturePolicyEngine.shouldBlockBackgroundStart(
                                         cfg,
                                         FeaturePolicyEngine.StartRequest(
