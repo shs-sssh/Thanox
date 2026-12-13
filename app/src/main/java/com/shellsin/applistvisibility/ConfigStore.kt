@@ -87,11 +87,32 @@ object ConfigStore {
             )
         }.getOrDefault(InstalledAppsSnapshotStatus())
 
-    fun isHookActive(context: Context): Boolean =
-        prefs(context).getBoolean("hook_active", false)
+    fun isHookActive(context: Context): Boolean {
+        val store = prefs(context)
+        val loadedVersion = store.getInt("hook_version_code", 0)
+        val reportedAt = store.getLong("hook_status_time", 0L)
+        return store.getBoolean("hook_active", false) &&
+            loadedVersion == BuildConfig.VERSION_CODE &&
+            reportedAt > 0L &&
+            System.currentTimeMillis() - reportedAt < 120_000L
+    }
 
-    fun hookStatusMessage(context: Context): String =
-        prefs(context).getString("hook_status_message", "").orEmpty()
+    fun hookStatusMessage(context: Context): String {
+        val store = prefs(context)
+        val loadedVersion = store.getInt("hook_version_code", 0)
+        if (loadedVersion != BuildConfig.VERSION_CODE) {
+            return if (loadedVersion > 0) {
+                "模块已更新至 v${BuildConfig.VERSION_NAME}，system_server 仍加载 v$loadedVersion；需要重新加载 system_server Hook（重启或 LSPosed 软重启）。仅修改规则无需重启。"
+            } else {
+                "尚未确认当前版本 Hook 已加载；安装或更新模块后，需要重新加载 system_server（重启或 LSPosed 软重启）。"
+            }
+        }
+        val reportedAt = store.getLong("hook_status_time", 0L)
+        if (reportedAt == 0L || System.currentTimeMillis() - reportedAt >= 120_000L) {
+            return "system_server Hook 状态已过期，尚未收到当前系统进程的最新状态。"
+        }
+        return store.getString("hook_status_message", "").orEmpty()
+    }
 
     fun filterCount(context: Context): Int =
         prefs(context).getInt("filter_count", 0)
