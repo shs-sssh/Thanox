@@ -1,6 +1,7 @@
 package com.shellsin.applistvisibility
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -33,14 +34,11 @@ class IdentityValueGeneratorTest {
     }
 
     @Test
-    fun selectingAnyCarrierFieldUsesTheCoherentProfileGenerator() {
-        repeat(30) {
-            val simCountry = IdentityValueGenerator.randomValue("sim_country_iso")
-            val mccMnc = IdentityValueGenerator.randomValue("sim_operator")
-            val carrierName = IdentityValueGenerator.randomValue("network_operator_name")
-            assertTrue(simCountry.matches(Regex("[a-z]{2}")))
-            assertTrue(mccMnc.matches(Regex("\\d{5,6}")))
-            assertTrue(carrierName.isNotBlank())
+    fun carrierFieldsCannotBeRandomizedIndependently() {
+        IdentityValueGenerator.carrierFields.forEach { field ->
+            assertThrows(IllegalArgumentException::class.java) {
+                IdentityValueGenerator.randomValue(field)
+            }
         }
     }
 
