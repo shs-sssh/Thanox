@@ -702,8 +702,13 @@ internal class SystemServerHook(private val module: XposedModule) {
             } ?: continue
             return runCatching {
                 method.isAccessible = true
-                @Suppress("UNCHECKED_CAST")
-                method.invoke(snapshot, uid) as? Array<String>
+                val identity = Binder.clearCallingIdentity()
+                try {
+                    @Suppress("UNCHECKED_CAST")
+                    method.invoke(snapshot, uid) as? Array<String>
+                } finally {
+                    Binder.restoreCallingIdentity(identity)
+                }
             }.getOrNull()
         }
         return null
