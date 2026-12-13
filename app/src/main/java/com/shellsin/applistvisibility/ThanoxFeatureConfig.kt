@@ -55,6 +55,7 @@ data class ThanoxFeatureConfig(
     val standbyBypassNotifications: Boolean = true,
     val standbyBypassVisibleWindows: Boolean = true,
     val standbyBlockServiceRestart: Boolean = false,
+    val standbyServiceExceptions: Set<String> = emptySet(),
     val wakeLockEnabled: Boolean = false,
     val wakeLockRules: Map<String, List<WakeLockRule>> = emptyMap(),
     val shortcutCleanerEnabled: Boolean = false,
@@ -74,7 +75,7 @@ data class ThanoxFeatureConfig(
     val sensorBlockedPackages: Set<String> = emptySet(),
     val appListVisibility: VisibilityConfig = VisibilityConfig()
 ) {
-    companion object { const val CURRENT_VERSION = 3 }
+    companion object { const val CURRENT_VERSION = 4 }
 }
 
 object ThanoxFeatureConfigCodec {
@@ -152,6 +153,7 @@ object ThanoxFeatureConfigCodec {
                 standbyBypassNotifications = o.optBoolean("standbyBypassNotifications", defaults.standbyBypassNotifications),
                 standbyBypassVisibleWindows = o.optBoolean("standbyBypassVisibleWindows", defaults.standbyBypassVisibleWindows),
                 standbyBlockServiceRestart = o.optBoolean("standbyBlockServiceRestart", defaults.standbyBlockServiceRestart),
+                standbyServiceExceptions = o.optJSONArray("standbyServiceExceptions").strings(),
                 wakeLockEnabled = o.optBoolean("wakeLockEnabled", defaults.wakeLockEnabled),
                 wakeLockRules = wakeLocks.userScoped(),
                 shortcutCleanerEnabled = o.optBoolean("shortcutCleanerEnabled", defaults.shortcutCleanerEnabled),
@@ -203,6 +205,7 @@ object ThanoxFeatureConfigCodec {
             .put("standbyBypassNotifications", c.standbyBypassNotifications)
             .put("standbyBypassVisibleWindows", c.standbyBypassVisibleWindows)
             .put("standbyBlockServiceRestart", c.standbyBlockServiceRestart)
+            .put("standbyServiceExceptions", c.standbyServiceExceptions.toJson())
             .put("wakeLockEnabled", c.wakeLockEnabled)
             .put("shortcutCleanerEnabled", c.shortcutCleanerEnabled)
             .put("shortcutPackages", c.shortcutPackages.toJson())
