@@ -1849,15 +1849,13 @@ internal class SystemServerHook(private val module: XposedModule) {
             val supported = when (method.name) {
                 "checkBroadcast" -> p.size >= 5 && p[0] == Intent::class.java &&
                     p[1] == Int::class.javaPrimitiveType
-                "checkStartActivity" -> p.size >= 5 && p[0] == Intent::class.java &&
-                    p[1] == Int::class.javaPrimitiveType
                 else -> false
             }
             supported && method.returnType == Boolean::class.javaPrimitiveType &&
                 !Modifier.isAbstract(method.modifiers)
         }
         val hookedNames = methods.map { it.name }.toSet()
-        val requiredHooks = setOf("checkBroadcast", "checkStartActivity")
+        val requiredHooks = setOf("checkBroadcast")
         if (!hookedNames.containsAll(requiredHooks)) {
             error("IntentFirewall requires $requiredHooks; found=$hookedNames")
         }
@@ -1964,10 +1962,109 @@ internal class SystemServerHook(private val module: XposedModule) {
                     }
             }.onFailure { log(Log.WARN, "Unable to hook ${method.name}: $it"); throw it }
         }
+        installActivityStarterTargetHook(loader, context)
         installBackgroundServiceResolveHook(loader, context)
         installBackgroundProcessStartHook(loader, context)
-        log(Log.INFO, "Background-start IntentFirewall hooks installed: ${methods.size}; broadcast and activity only; service starts use PackageManagerInternal.resolveService")
+        log(Log.INFO, "Background-start hooks installed: IntentFirewall broadcasts=${methods.size}, ActivityStarter targets, PackageManagerInternal services and ProcessList starts")
     }
+
+    private fun installActivityStarterTargetHook(loader: ClassLoader, context: Context) {
+        val starter = loader.loadClass("com.android.server.wm.ActivityStarter")
+        val activityRecord = loader.loadClass("com.android.server.wm.ActivityRecord")
+        val methods = starter.declaredMethods.filter { method ->
+            method.name == "startActivityInner" &&
+                method.returnType == Int::class.javaPrimitiveType &&
+                method.parameterTypes.firstOrNull() == activityRecord &&
+                !Modifier.isAbstract(method.modifiers) &&
+                !Modifier.isStatic(method.modifiers)
+        }
+        if (methods.isEmpty()) error("ActivityStarter.startActivityInner(ActivityRecord, ...) not found")
+        methods.forEach { method ->
+            method.isAccessible = true
+            module.hook(method)
+                .setPriority(XposedInterface.PRIORITY_HIGHEST)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .intercept { chain ->
+                    val record = chain.args.firstOrNull()
+                    val packageName = record?.let(::activityPackageName)
+                    val targetUid = record?.let(::activityUid)
+                    if (record == null || packageName.isNullOrBlank() || targetUid == null) {
+                        chain.proceed()
+                    } else {
+                        val userId = readIntField(record, "mUserId") ?: userIdFromUid(targetUid)
+                        val callerUid = readIntField(record, "launchedFromUid")
+                            ?: readIntField(record, "mLaunchedFromUid")
+                        val callerPackage = readStringField(record, "launchedFromPackage")
+                            ?: readStringField(record, "mLaunchedFromPackage")
+                        val cfg = currentFeatureConfig(context)
+                        if (!cfg.backgroundStartEnabled || callerUid == null ||
+                            (callerUid < 10_000 && callerUid != 0 && callerUid != 2000) ||
+                            isHomeCaller(context, callerUid)
+                        ) {
+                            chain.proceed()
+                        } else {
+                            val callerPackages = context.packageManager.getPackagesForUid(callerUid)?.toSet().orEmpty() +
+                                listOfNotNull(callerPackage)
+                            val running = context.getSystemService(ActivityManager::class.java)
+                                ?.runningAppProcesses.orEmpty()
+                            val process = running.firstOrNull { row ->
+                                row.uid == targetUid && packageName in row.pkgList.orEmpty()
+                            }
+                            val denied = FeaturePolicyEngine.shouldBlockBackgroundStart(
+                                cfg,
+                                FeaturePolicyEngine.StartRequest(
+                                    target = PackageUser(packageName, userId),
+                                    callerUid = callerUid,
+                                    callerPackage = callerPackage ?: callerPackages.firstOrNull(),
+                                    callerPackages = callerPackages,
+                                    targetUid = targetUid,
+                                    targetIsSystemOrCritical = isSystemOrCritical(context, targetUid, packageName),
+                                    isExplicitUserLaunch = false,
+                                    isSystemCaller = callerUid < 10_000 && callerUid != 0 && callerUid != 2000,
+                                    targetIsForeground = process?.importance?.let {
+                                        it <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+                                    } == true,
+                                    targetProcessRunning = process != null,
+                                    targetHasAccessibilityService = hasEnabledAccessibilityService(context, packageName, userId),
+                                    isDefaultIme = isDefaultInputMethod(context, packageName, userId),
+                                    isDefaultSmsApp = isDefaultSmsApplication(context, packageName, userId),
+                                    targetInSmartStandby = cfg.smartStandbyEnabled &&
+                                        cfg.standbyBlockServiceRestart &&
+                                        "$userId:$packageName" in standbyBlockedPackages
+                                )
+                            )
+                            if (denied) {
+                                log(Log.INFO, "Blocked background ActivityStarter target: caller=$callerUid target=$userId:$packageName")
+                                val aborted = runCatching {
+                                    ActivityManager::class.java.getDeclaredField("START_ABORTED")
+                                        .apply { isAccessible = true }.getInt(null)
+                                }.getOrNull()
+                                if (aborted == null) {
+                                    log(Log.WARN, "START_ABORTED is unavailable; activity start passed through")
+                                    chain.proceed()
+                                } else {
+                                    aborted
+                                }
+                            } else {
+                                markAllowedProcessStart(packageName, userId)
+                                chain.proceed()
+                            }
+                        }
+                    }
+                }
+        }
+        log(Log.INFO, "ActivityStarter target-aware background-start hooks installed: ${methods.size}")
+    }
+
+    private fun activityUid(record: Any): Int? = runCatching {
+        val info = generateSequence(record.javaClass as Class<*>?) { it.superclass }
+            .mapNotNull { type -> runCatching { type.getDeclaredField("info") }.getOrNull() }
+            .firstOrNull()?.apply { isAccessible = true }?.get(record)
+            ?: return@runCatching null
+        val appInfo = info.javaClass.getField("applicationInfo").get(info) as? ApplicationInfo
+            ?: return@runCatching null
+        appInfo.uid
+    }.getOrNull()
 
     private fun installBackgroundServiceResolveHook(loader: ClassLoader, context: Context) {
         val localServices = loader.loadClass("com.android.server.LocalServices")
