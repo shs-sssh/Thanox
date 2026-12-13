@@ -803,7 +803,10 @@ internal class SystemServerHook(private val module: XposedModule) {
                 method.parameterTypes[it] == Int::class.javaPrimitiveType
             }
             val targetUserIndex = intIndices.lastOrNull()
-            val callingUidIndex = intIndices.dropLast(1).lastOrNull()
+            // Android 17 adds callingPid between filterCallingUid and userId.
+            // The caller UID is the first int after the flags; the penultimate
+            // int is callingPid on the expanded overload.
+            val callingUidIndex = intIndices.firstOrNull()?.takeIf { intIndices.size >= 2 }
             if (targetUserIndex != null) {
                 hookPackageListQuery(
                     method,
@@ -929,7 +932,9 @@ internal class SystemServerHook(private val module: XposedModule) {
         targetUserArgIndex: Int,
         callingUidArgIndex: Int?
     ) {
-        if (name in visibilityHookedMethods) return
+        // Multiple overloads may share a method name; keep one hook per signature.
+        val hookKey = "${name}:${method.toGenericString()}"
+        if (hookKey in visibilityHookedMethods) return
         method.isAccessible = true
         module.hook(method)
             .setPriority(XposedInterface.PRIORITY_HIGHEST)
@@ -945,8 +950,8 @@ internal class SystemServerHook(private val module: XposedModule) {
                     .onFailure { log(Log.WARN, "$name result filtering failed open: $it") }
                     .getOrDefault(result)
             }
-        visibilityHookedMethods += name
-        log(Log.INFO, "Hooked ComputerEngine.$name")
+        visibilityHookedMethods += hookKey
+        log(Log.INFO, "Hooked ComputerEngine.$name uidArg=$callingUidArgIndex userArg=$targetUserArgIndex signature=${method.toGenericString()}")
     }
 
     private fun hookPackageNameArrayQuery(
