@@ -2197,6 +2197,19 @@ internal class SystemServerHook(private val module: XposedModule) {
         backgroundServiceResolverHookInstalled.set(true)
         log(Log.INFO, "PackageManagerInternal.resolveService hooks installed: ${resolveMethods.size}")
     }
+    private fun hostingServiceClassName(hostingRecord: Any?, packageName: String): String? {
+        if (hostingRecord == null) return null
+        val rawName = runCatching {
+            val getter = hostingRecord.javaClass.methods.firstOrNull {
+                it.name == "getName" && it.parameterTypes.isEmpty()
+            }
+            getter?.invoke(hostingRecord) as? String
+        }.getOrNull() ?: readStringField(hostingRecord, "mHostingName") ?: return null
+        val name = rawName.substringAfter('{', rawName).substringBefore('}').trim()
+        val className = if ('/' in name) name.substringAfter('/') else name
+        return className.takeIf { it.isNotBlank() }
+    }
+
     private fun installBackgroundProcessStartHook(loader: ClassLoader, context: Context) {
         runCatching {
             val processList = loader.loadClass("com.android.server.am.ProcessList")
@@ -2241,14 +2254,25 @@ internal class SystemServerHook(private val module: XposedModule) {
                                         getter?.invoke(record) as? String
                                     }.getOrNull() ?: readStringField(record, "mHostingType")
                                 }
+                                val target = PackageUser(info.packageName, userId)
+                                val policy = currentFeatureConfig(context)
                                 val priorDecisionAllowed = consumeAllowedProcessStart(info.packageName, userId)
-                                !priorDecisionAllowed && FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
-                                    currentFeatureConfig(context),
-                                    PackageUser(info.packageName, userId),
-                                    isFromBackground = true,
-                                    targetIsForeground = isForeground,
-                                    isServiceStart = hostingType == "service"
-                                )
+                                val backgroundStartBlocked = !priorDecisionAllowed &&
+                                    FeaturePolicyEngine.shouldBlockBackgroundProcessStart(
+                                        policy,
+                                        target,
+                                        isFromBackground = true,
+                                        targetIsForeground = isForeground
+                                    )
+                                val serviceClassName = hostingServiceClassName(hostingRecord, info.packageName)
+                                val standbyException = serviceClassName?.let {
+                                    FeaturePolicyEngine.isStandbyServiceExcepted(policy, target, it)
+                                } == true
+                                val standbyServiceBlocked = !standbyException &&
+                                    FeaturePolicyEngine.shouldBlockSmartStandbyServiceStart(
+                                        policy, target, isServiceStart = hostingType == "service"
+                                    )
+                                backgroundStartBlocked || standbyServiceBlocked
                             }
                         }.onFailure {
                             log(Log.WARN, "ProcessList background-start decision failed open: " + it)
