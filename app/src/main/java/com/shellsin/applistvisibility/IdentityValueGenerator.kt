@@ -95,20 +95,20 @@ internal object IdentityValueGenerator {
         return values
     }
 
-    fun randomValue(field: String): String = when {
-        field == "android_id" -> hex(16)
-        field == "serial" -> randomString("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789", 12)
-        field == "device_id" || field.startsWith("imei_") -> {
-            val base = digits(14)
-            base + luhnCheckDigit(base)
+    fun randomValue(field: String): String {
+        require(field !in carrierFields) {
+            "Carrier identity fields must be generated together with randomCarrierValues()"
         }
-        field.startsWith("meid_") -> hex(14).uppercase()
-        field.endsWith("_country_iso") ||
-            field.endsWith("_operator") ||
-            field.endsWith("_operator_name") ||
-            field == "line1_number" ||
-            field == "sim_serial" -> randomCarrierValues()[field].orEmpty()
-        else -> hex(12)
+        return when {
+            field == "android_id" -> hex(16)
+            field == "serial" -> randomString("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789", 12)
+            field == "device_id" || field.startsWith("imei_") -> {
+                val base = digits(14)
+                base + luhnCheckDigit(base)
+            }
+            field.startsWith("meid_") -> hex(14).uppercase()
+            else -> hex(12)
+        }
     }
 
     private fun digits(length: Int) = buildString(length) {
