@@ -1035,6 +1035,8 @@ internal class SystemServerHook(private val module: XposedModule) {
             .distinctBy { it.toGenericString() }
             .toList()
 
+        // HMA-OSS PmsHookTarget33: preserve only the two direct package lookups
+        // that its Android 13+ implementation explicitly covers.
         val packageInfo = methods.firstOrNull { method ->
             val p = method.parameterTypes
             method.name == "getPackageInfoInternal" && p.size == 5 &&
@@ -1056,7 +1058,7 @@ internal class SystemServerHook(private val module: XposedModule) {
         } ?: error("ComputerEngine.getApplicationInfoInternal(String,long,int,int) unavailable")
         hookSinglePackageQuery(applicationInfo, "getApplicationInfoInternal", context, 0, 2, 3)
 
-        // Match HMA-OSS PmsHookTarget33's API 33+ vendor branch.
+        // Match HMA-OSS PmsHookTarget33's vendor-specific branch exactly.
         val samsung = android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)
         val vendorPackageMethod = if (samsung) {
             methods.firstOrNull { method ->
@@ -1075,128 +1077,33 @@ internal class SystemServerHook(private val module: XposedModule) {
             log(Log.WARN, "HMA vendor package query hook unavailable for samsung=$samsung")
         }
 
-        val installedApplicationMethods = methods.filter { method ->
-            val p = method.parameterTypes
-            method.name == "getInstalledApplications" &&
-                p.size >= 2 &&
-                p[0] == Long::class.javaPrimitiveType &&
-                p[1] == Int::class.javaPrimitiveType &&
-                (List::class.java.isAssignableFrom(method.returnType) ||
-                    method.returnType.name.contains("ParceledListSlice"))
-        }
-        installedApplicationMethods.forEach { method ->
-            val callingUidIndex = method.parameterTypes.indices.lastOrNull {
-                it != 1 && method.parameterTypes[it] == Int::class.javaPrimitiveType
-            }
-            hookPackageListQuery(
-                method,
-                "getInstalledApplications",
-                context,
-                targetUserArgIndex = 1,
-                callingUidArgIndex = callingUidIndex
-            )
-        }
-        if (installedApplicationMethods.isEmpty()) {
-            log(Log.WARN, "ComputerEngine.getInstalledApplications overloads unavailable")
-        }
-
-        val intentActivityMethods = methods.filter { method ->
-            val p = method.parameterTypes
-            method.name == "queryIntentActivitiesInternal" &&
-                p.size >= 4 &&
-                p[0] == Intent::class.java &&
-                p[1] == String::class.java &&
-                p[2] == Long::class.javaPrimitiveType &&
-                List::class.java.isAssignableFrom(method.returnType)
-        }
-        intentActivityMethods.forEach { method ->
-            val intIndices = method.parameterTypes.indices.filter {
-                method.parameterTypes[it] == Int::class.javaPrimitiveType
-            }
-            val targetUserIndex = intIndices.lastOrNull()
-            // Android 17 adds callingPid between filterCallingUid and userId.
-            // The caller UID is the first int after the flags; the penultimate
-            // int is callingPid on the expanded overload.
-            val callingUidIndex = intIndices.firstOrNull()?.takeIf { intIndices.size >= 2 }
-            if (targetUserIndex != null) {
-                hookPackageListQuery(
-                    method,
-                    "queryIntentActivitiesInternal",
-                    context,
-                    targetUserArgIndex = targetUserIndex,
-                    callingUidArgIndex = callingUidIndex
-                )
-            }
-        }
-        if (intentActivityMethods.isEmpty()) {
-            log(Log.WARN, "ComputerEngine.queryIntentActivitiesInternal overloads unavailable")
-        }
-
-        var optionalHooks = 0
-        methods.firstOrNull { method ->
-            val p = method.parameterTypes
-            method.name == "getInstalledPackages" && p.size == 2 &&
-                p[0] == Long::class.javaPrimitiveType && p[1] == Int::class.javaPrimitiveType
-        }?.let {
-            hookPackageListQuery(it, "getInstalledPackages", context, 1, null)
-            optionalHooks++
-        }
-
-
-        methods.firstOrNull { method ->
-            val p = method.parameterTypes
-            method.name == "getPackagesHoldingPermissions" && p.size == 3 &&
-                p[0].isArray && p[0].componentType == String::class.java &&
-                p[1] == Long::class.javaPrimitiveType && p[2] == Int::class.javaPrimitiveType
-        }?.let {
-            hookPackageListQuery(it, "getPackagesHoldingPermissions", context, 2, null)
-            optionalHooks++
-        }
-
-        methods.firstOrNull { method ->
-            val p = method.parameterTypes
-            method.name == "getAppOpPermissionPackages" && p.size == 2 &&
-                p[0] == String::class.java && p[1] == Int::class.javaPrimitiveType
-        }?.let {
-            hookPackageNameArrayQuery(it, "getAppOpPermissionPackages", context, 1)
-            optionalHooks++
-        }
-
-        methods.firstOrNull { method ->
-            val p = method.parameterTypes
-            method.name == "getNamesForUids" && p.size == 1 &&
-                p[0] == IntArray::class.java
-        }?.let {
-            hookNamesForUidsQuery(it, "getNamesForUids", context)
-            optionalHooks++
-        }
-
-        methods.firstOrNull { method ->
-            val p = method.parameterTypes
-            method.name == "getNameForUid" && p.size == 1 &&
-                p[0] == Int::class.javaPrimitiveType
-        }?.let {
-            hookNameForUidQuery(it, "getNameForUid", context)
-            optionalHooks++
-        }
-
+        // HMA's PmsHookPMN handles getNamesForUids separately. Do not hook
+        // getInstalledApplications/getInstalledPackages/queryIntentActivities here:
+        // AppsFilter already covers those normal query results on this Android path.
         runCatching {
-            val nativePms = loader.loadClass("com.android.server.pm.PackageManagerNative")
-            val nativeMethod = nativePms.declaredMethods.firstOrNull { method ->
-                method.name == "getNamesForUids" && method.parameterTypes.size == 1 &&
-                    method.parameterTypes[0] == IntArray::class.java
-            }
+            val packageManagerNative = loader.loadClass("com.android.server.pm.PackageManagerNative")
+            val nativeMethod = generateSequence(packageManagerNative as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .firstOrNull { method ->
+                    method.name == "getNamesForUids" &&
+                        method.parameterTypes.size == 1 &&
+                        method.parameterTypes[0] == IntArray::class.java
+                }
             if (nativeMethod != null) {
                 hookNamesForUidsQuery(
-                    nativeMethod, "PackageManagerNative.getNamesForUids", context, emptyStringWhenHidden = true
+                    nativeMethod,
+                    "PackageManagerNative.getNamesForUids",
+                    context,
+                    emptyStringWhenHidden = true
                 )
-                optionalHooks++
+            } else {
+                log(Log.WARN, "PackageManagerNative.getNamesForUids unavailable")
             }
         }.onFailure {
             log(Log.WARN, "PackageManagerNative.getNamesForUids unavailable: $it")
         }
 
-        log(Log.INFO, "PackageManager query hooks installed: required=2 optional=$optionalHooks")
+        log(Log.INFO, "HMA PackageManager query hooks installed: direct=2 vendor=${vendorPackageMethod != null}")
     }
 
     private fun hookSinglePackageQuery(
@@ -1354,49 +1261,51 @@ internal class SystemServerHook(private val module: XposedModule) {
     private fun hookNamesForUidsQuery(
         method: Method, name: String, context: Context, emptyStringWhenHidden: Boolean = false
     ) {
-        if (name in visibilityHookedMethods) return
+        val hookKey = "$name:${method.toGenericString()}"
+        if (hookKey in visibilityHookedMethods) return
         method.isAccessible = true
         module.hook(method)
             .setPriority(XposedInterface.PRIORITY_HIGHEST)
             .setExceptionMode(ExceptionMode.PROTECTIVE)
             .intercept { chain ->
                 val callingUid = Binder.getCallingUid()
-                if (!hasVisibilityRuleForUid(callingUid, config.get(), context)) {
+                val cfg = config.get()
+                if (!hasVisibilityRuleForUid(callingUid, cfg, context)) {
                     return@intercept chain.proceed()
                 }
-                val args = chain.args
-                val queriedUids = args.firstOrNull() as? IntArray
+                val queriedUids = chain.args.firstOrNull() as? IntArray
+                    ?: return@intercept chain.proceed()
+                val callers = visibilityPackagesForUid(callingUid, context)
+                if (callers.isEmpty()) return@intercept chain.proceed()
                 val result = chain.proceed()
-                val names = result as? Array<*> ?: return@intercept result
-                if (queriedUids == null || names.isEmpty()) return@intercept result
-                val output = arrayOfNulls<String>(names.size)
-                for (index in names.indices) {
-                    output[index] = names[index] as? String
-                    if (output[index].isNullOrEmpty()) continue
+                @Suppress("UNCHECKED_CAST")
+                val names = result as? Array<String?> ?: return@intercept result
+                if (names.isEmpty()) return@intercept result
+                val output = names.copyOf()
+                for (index in output.indices) {
+                    val rawName = output[index]?.takeIf { it.isNotBlank() } ?: continue
+                    val target = rawName.removePrefix("shared:")
                     val targetUid = queriedUids.getOrNull(index) ?: continue
-                    val targetPackages = visibilityPackagesForUid(targetUid, context)
-                    if (targetPackages.isEmpty()) continue
-                    var hiddenCaller: String? = null
-                    var hiddenTarget: String? = null
-                    for (target in targetPackages) {
-                        val caller = hiddenCallerForUid(
-                            callingUid, target, userIdFromUid(targetUid), context
+                    val targetUserId = userIdFromUid(targetUid)
+                    val caller = callers.firstOrNull { callerName ->
+                        VisibilityConfigCodec.shouldHide(
+                            cfg,
+                            callerName,
+                            target,
+                            systemApps,
+                            userIdFromUid(callingUid),
+                            targetUserId
                         )
-                        if (caller != null) {
-                            hiddenCaller = caller
-                            hiddenTarget = target
-                            break
-                        }
                     }
-                    if (hiddenCaller != null && hiddenTarget != null) {
-                        output[index] = ""
-                        onFiltered(context, hiddenCaller, hiddenTarget, config.get().detailLog)
+                    if (caller != null) {
+                        output[index] = if (emptyStringWhenHidden) "" else null
+                        onFiltered(context, caller, target, cfg.detailLog)
                     }
                 }
                 output
             }
-        visibilityHookedMethods += name
-        log(Log.INFO, "Hooked ComputerEngine.$name")
+        visibilityHookedMethods += hookKey
+        log(Log.INFO, "Hooked HMA UID-name query: $name")
     }
 
     private fun hookNameForUidQuery(method: Method, name: String, context: Context) {
