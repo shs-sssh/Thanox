@@ -118,15 +118,19 @@ object VisibilityConfigCodec {
 
         val callerKey = "$callerUserId:$caller"
         val targetKey = "$targetUserId:$target"
-        val targetKeys = setOf(targetKey, target)
         val rule = config.scope[callerKey] ?: config.scope[caller] ?: return false
-        if (targetKeys.any { it in rule.extraAppList }) return !rule.useWhitelist
-        if (targetKeys.any { it in rule.extraOppositeAppList }) return rule.useWhitelist
+
+        // AppsFilter is called throughout PackageManager queries. Avoid allocating
+        // a temporary set for every package comparison on this hot system path.
+        if (targetKey in rule.extraAppList || target in rule.extraAppList) return !rule.useWhitelist
+        if (targetKey in rule.extraOppositeAppList || target in rule.extraOppositeAppList) {
+            return rule.useWhitelist
+        }
 
         for (templateName in rule.applyTemplates) {
             val template = config.templates[templateName] ?: continue
             if (template.isWhitelist != rule.useWhitelist) continue
-            if (targetKeys.any { it in template.appList }) return !rule.useWhitelist
+            if (targetKey in template.appList || target in template.appList) return !rule.useWhitelist
         }
 
         if (rule.useWhitelist && rule.excludeSystemApps &&
