@@ -207,6 +207,12 @@ object FeaturePolicyEngine {
         return rules.firstOrNull { it.op == op }?.mode
     }
 
+    fun shouldBlockSensors(config: ThanoxFeatureConfig, packageRef: PackageUser): Boolean {
+        if (!config.sensorBlockEnabled) return false
+        return packageRef.key in config.sensorBlockedPackages ||
+            packageRef.packageName in config.sensorBlockedPackages
+    }
+
     private fun safeRegex(pattern: String, value: String): Boolean =
         runCatching { Regex(pattern).containsMatchIn(value) }.getOrDefault(false)
 }
