@@ -282,6 +282,10 @@ internal class AppProcessHooks(
                 "getSimOperatorName" to "sim_operator_name",
                 "getNetworkCountryIso" to "network_country_iso",
                 "getNetworkOperator" to "network_operator",
+                // Thanox's original TelephonyManager proxy also covers this
+                // phoneId-specific accessor; it returns the same configured
+                // network operator value as the subscription-based APIs.
+                "getNetworkOperatorForPhone" to "network_operator",
                 "getNetworkOperatorName" to "network_operator_name"
             )
             telephony.declaredMethods.filter { it.name in fields.keys && it.returnType == String::class.java }
