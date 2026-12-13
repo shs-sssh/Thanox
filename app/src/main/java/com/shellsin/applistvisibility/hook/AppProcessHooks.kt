@@ -208,8 +208,11 @@ internal class AppProcessHooks(
                         val key = chain.args.firstOrNull() as? String
                         val original = chain.proceed() as? String
                         val field = when (key) {
+                            "ro.serialno", "ro.boot.serialno" -> "serial"
                             "gsm.sim.operator.iso-country" -> "sim_country_iso"
-                            "gsm.operator.numeric" -> "sim_operator"
+                            "gsm.sim.operator.numeric" -> "sim_operator"
+                            "gsm.sim.operator.alpha" -> "sim_operator_name"
+                            "gsm.operator.numeric" -> "network_operator"
                             "gsm.operator.alpha" -> "network_operator_name"
                             "gsm.operator.iso-country" -> "network_country_iso"
                             else -> null
@@ -217,18 +220,8 @@ internal class AppProcessHooks(
                         if (field == null) original else identity(field, original) ?: original
                     }
             }
-            log(Log.INFO, "Telephony system-property identity hooks installed for $packageName")
-        }.onFailure { log(Log.WARN, "Telephony system-property hooks unavailable: $it") }
-
-        runCatching {
-            val build = loader.loadClass("android.os.Build")
-            val serial = build.declaredMethods.firstOrNull { it.name == "getSerial" && it.parameterTypes.isEmpty() }
-            if (serial != null) {
-                module.hook(serial)
-                    .setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .intercept { chain -> identity("serial", chain.proceed() as? String) }
-            }
-        }.onFailure { log(Log.WARN, "Build serial hook unavailable: $it") }
+            log(Log.INFO, "Device serial and telephony system-property identity hooks installed for $packageName")
+        }.onFailure { log(Log.WARN, "System-property identity hooks unavailable: $it") }
     }
 
     private fun identity(field: String, original: String?): String? {
