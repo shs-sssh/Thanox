@@ -1936,6 +1936,7 @@ private fun PrivacySettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var selectingApps by remember { mutableStateOf(false) }
     var showingRecords by remember { mutableStateOf(false) }
     var privacyRecords by remember { mutableStateOf<List<PrivacyAccessRecord>>(emptyList()) }
@@ -2223,7 +2224,14 @@ private fun PrivacySettingsScreen(
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("伪装值（留空表示不修改）") },
-                                singleLine = true
+                                singleLine = true,
+                                trailingIcon = {
+                                    TextButton(onClick = {
+                                        values = values.toMutableMap().apply {
+                                            put(key, randomIdentityValue(key))
+                                        }
+                                    }) { Text("随机") }
+                                }
                             )
                         }
                     }
@@ -2243,9 +2251,30 @@ private fun PrivacySettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Text("设备序列号：${originalValues["serial"] ?: "系统未提供"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "设备序列号：${originalValues["serial"] ?: "系统未提供"}",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        CopyValueAction(originalValues["serial"])
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            enabled = originalValues.isNotEmpty(),
+                            onClick = {
+                                val content = originalValues.toSortedMap().entries.joinToString("\n") { (key, value) ->
+                                    "$key=$value"
+                                }
+                                clipboard.setText(AnnotatedString(content))
+                                message = "已复制全部实际参数"
+                            }
+                        ) { Text("复制全部实际参数") }
+                    }
                     val subscriptionIds = originalValues.keys.mapNotNull { key ->
                         Regex("subscription_(\\d+)_slot").matchEntire(key)?.groupValues?.get(1)?.toIntOrNull()
                     }.sorted()
@@ -2253,16 +2282,24 @@ private fun PrivacySettingsScreen(
                         Text("SIM 卡与网络原始参数", style = MaterialTheme.typography.titleMedium)
                         subscriptionIds.forEach { subId ->
                             val slot = originalValues["subscription_${subId}_slot"]?.toIntOrNull() ?: -1
+                            val simOperator = originalValues["subscription_${subId}_sim_operator_name"].orEmpty()
+                            val simNumeric = originalValues["subscription_${subId}_sim_operator"].orEmpty()
+                            val simCountry = originalValues["subscription_${subId}_sim_country_iso"].orEmpty()
+                            val networkOperator = originalValues["subscription_${subId}_network_operator_name"].orEmpty()
+                            val networkNumeric = originalValues["subscription_${subId}_network_operator"].orEmpty()
+                            val networkCountry = originalValues["subscription_${subId}_network_country_iso"].orEmpty()
+                            val simText = "SIM：$simOperator / $simNumeric · $simCountry"
+                            val networkText = "网络：$networkOperator / $networkNumeric · $networkCountry"
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("卡槽 ${slot + 1} · Subscription ID $subId", style = MaterialTheme.typography.labelLarge)
-                                Text(
-                                    "SIM：${originalValues["subscription_${subId}_sim_operator_name"].orEmpty()} / ${originalValues["subscription_${subId}_sim_operator"].orEmpty()} · ${originalValues["subscription_${subId}_sim_country_iso"].orEmpty()}",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                Text(
-                                    "网络：${originalValues["subscription_${subId}_network_operator_name"].orEmpty()} / ${originalValues["subscription_${subId}_network_operator"].orEmpty()} · ${originalValues["subscription_${subId}_network_country_iso"].orEmpty()}",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(simText, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    CopyValueAction(simText)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(networkText, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    CopyValueAction(networkText)
+                                }
                             }
                         }
                     }
@@ -2281,11 +2318,16 @@ private fun PrivacySettingsScreen(
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(label, style = MaterialTheme.typography.labelLarge)
-                            Text(
-                                "$originalSource：${original ?: "暂未读取或系统未提供"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SelectionContainer(Modifier.weight(1f)) {
+                                    Text(
+                                        "$originalSource：${original ?: "暂未读取或系统未提供"}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                CopyValueAction(original)
+                            }
                         }
                     }
                     if (originalValues.containsKey("android_id")) {
@@ -2389,6 +2431,58 @@ private fun PrivacySettingsScreen(
                 ) { Text("完成选择（${selectedPackages.size} 个）") }
             }
         }
+    }
+}
+
+@Composable
+private fun CopyValueAction(value: String?) {
+    val clipboard = LocalClipboardManager.current
+    TextButton(
+        enabled = !value.isNullOrBlank(),
+        onClick = { value?.takeIf { it.isNotBlank() }?.let { clipboard.setText(AnnotatedString(it)) } }
+    ) {
+        Text("复制")
+    }
+}
+
+private fun randomIdentityValue(field: String): String {
+    val random = java.security.SecureRandom()
+    fun digits(length: Int) = buildString(length) {
+        repeat(length) { append(random.nextInt(10)) }
+    }
+    fun hex(length: Int) = buildString(length) {
+        repeat(length) { append("0123456789abcdef"[random.nextInt(16)]) }
+    }
+    fun luhn(base: String): String {
+        var sum = 0
+        base.reversed().forEachIndexed { index, char ->
+            var digit = char.digitToInt()
+            if (index % 2 == 0) digit *= 2
+            sum += digit / 10 + digit % 10
+        }
+        return ((10 - sum % 10) % 10).toString()
+    }
+    return when {
+        field == "android_id" -> hex(16)
+        field == "serial" -> buildString(12) {
+            repeat(12) { append("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[random.nextInt(34)]) }
+        }
+        field == "device_id" || field.startsWith("imei_") -> {
+            val base = digits(14)
+            base + luhn(base)
+        }
+        field == "sim_serial" -> {
+            val base = digits(19)
+            base + luhn(base)
+        }
+        field.startsWith("meid_") -> hex(14).uppercase()
+        field == "line1_number" -> "+1${digits(10)}"
+        field.endsWith("_country_iso") -> buildString(2) {
+            repeat(2) { append(('A'.code + random.nextInt(26)).toChar()) }
+        }
+        field.endsWith("_operator") -> digits(6)
+        field.endsWith("_operator_name") -> listOf("Example Mobile", "Test Wireless", "Demo Network")[random.nextInt(3)]
+        else -> hex(12)
     }
 }
 
