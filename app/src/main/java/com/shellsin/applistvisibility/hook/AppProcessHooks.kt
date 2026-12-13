@@ -43,8 +43,61 @@ internal class AppProcessHooks(
         if (config.privacyEnabled &&
             (packageKey in config.identityProfileByPackage || packageName in config.identityProfileByPackage)
         ) installIdentityHooks(loader)
+        if (FeaturePolicyEngine.shouldBlockSensors(
+                config, com.shellsin.applistvisibility.PackageUser(packageName, userId)
+            )
+        ) installSensorBlockHooks(loader)
     }
 
+
+    private fun installSensorBlockHooks(loader: ClassLoader) {
+        runCatching {
+            val sensorManager = loader.loadClass("android.hardware.SensorManager")
+            val sensorListener = loader.loadClass("android.hardware.SensorEventListener")
+            val triggerListener = loader.loadClass("android.hardware.TriggerEventListener")
+            val methods = generateSequence(sensorManager as Class<*>?) { it.superclass }
+                .flatMap { it.declaredMethods.asSequence() }
+                .filterNot { java.lang.reflect.Modifier.isAbstract(it.modifiers) ||
+                    java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                .distinctBy { it.toGenericString() }
+                .filter { method ->
+                    val p = method.parameterTypes
+                    when (method.name) {
+                        "registerListener" ->
+                            method.returnType == Boolean::class.javaPrimitiveType &&
+                                p.firstOrNull() == sensorListener
+                        "requestTriggerSensor" ->
+                            method.returnType == Boolean::class.javaPrimitiveType &&
+                                p.firstOrNull() == triggerListener
+                        "getDefaultSensor" ->
+                            method.returnType.name == "android.hardware.Sensor"
+                        "getSensorList", "getDynamicSensorList" ->
+                            java.util.List::class.java.isAssignableFrom(method.returnType)
+                        "configureDirectChannel" ->
+                            method.returnType == Int::class.javaPrimitiveType
+                        else -> false
+                    }
+                }.toList()
+            if (methods.none { it.name == "registerListener" }) {
+                error("SensorManager.registerListener methods unavailable")
+            }
+            methods.forEach { method ->
+                method.isAccessible = true
+                module.hook(method)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        when (method.name) {
+                            "registerListener", "requestTriggerSensor" -> false
+                            "getDefaultSensor" -> null
+                            "getSensorList", "getDynamicSensorList" -> emptyList<Any>()
+                            "configureDirectChannel" -> 0
+                            else -> chain.proceed()
+                        }
+                    }
+            }
+            log(Log.INFO, "Sensor access blocked for $packageName; hooked ${methods.size} SensorManager methods")
+        }.onFailure { log(Log.WARN, "Sensor blocking hooks unavailable for $packageName: $it") }
+    }
 
     private fun installSmartStandbyHooks(loader: ClassLoader) {
         runCatching {
