@@ -2450,7 +2450,19 @@ internal class SystemServerHook(private val module: XposedModule) {
             }.getOrNull()
             recordUid?.let { userIdFromUid(it) == userId } == true && clientPackage == packageName
         }
-        val serviceConnections = targets.mapNotNull { record ->
+        val cfg = currentFeatureConfig(getSystemContext() ?: error("System context unavailable"))
+        val hasComponentExceptions = cfg.standbyServiceExceptions.any { key ->
+            key.startsWith("$userId:$packageName/") || key.startsWith("$packageName/")
+        }
+        val serviceConnections = targets.filter { record ->
+            val componentClass = serviceClassForConnectionRecord(record)
+            when {
+                componentClass == null -> !hasComponentExceptions
+                else -> !FeaturePolicyEngine.isStandbyServiceExcepted(
+                    cfg, PackageUser(packageName, userId), componentClass
+                )
+            }
+        }.mapNotNull { record ->
             runCatching {
                 record.javaClass.getDeclaredField("conn").apply { isAccessible = true }.get(record)
             }.getOrNull()
@@ -2470,6 +2482,30 @@ internal class SystemServerHook(private val module: XposedModule) {
             }
         }
         return count
+    }
+
+    private fun readObjectField(instance: Any?, name: String): Any? {
+        if (instance == null) return null
+        for (type in generateSequence(instance.javaClass as Class<*>?) { it.superclass }) {
+            val field = runCatching { type.getDeclaredField(name) }.getOrNull() ?: continue
+            val value = runCatching {
+                field.isAccessible = true
+                field.get(instance)
+            }.getOrNull()
+            if (value != null) return value
+        }
+        return null
+    }
+
+    private fun serviceClassForConnectionRecord(record: Any): String? {
+        val binding = readObjectField(record, "binding") ?: return null
+        val service = readObjectField(binding, "service") ?: return null
+        val component = readObjectField(service, "name") as? android.content.ComponentName
+            ?: readObjectField(service, "componentName") as? android.content.ComponentName
+        return component?.className
+            ?: readStringField(service, "shortInstanceName")
+            ?.substringAfter('/', missingDelimiterValue = "")
+            ?.takeIf { it.isNotBlank() }
     }
 
     private fun installSmartStandbyHook(loader: ClassLoader, context: Context) {
@@ -2558,6 +2594,11 @@ internal class SystemServerHook(private val module: XposedModule) {
                 @Suppress("DEPRECATION")
                 activityManager.getRunningServices(1000).orEmpty()
                     .filter { it.service.packageName == packageName && it.uid == uid && !it.foreground }
+                    .filterNot { service ->
+                        FeaturePolicyEngine.isStandbyServiceExcepted(
+                            cfg, PackageUser(packageName, userId), service.service.className
+                        )
+                    }
                     .forEach { service ->
                         val serviceIntent = Intent().setComponent(service.service)
                         if (userId == 0) context.stopService(serviceIntent)
