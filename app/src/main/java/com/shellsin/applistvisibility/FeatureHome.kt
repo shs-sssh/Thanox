@@ -862,7 +862,7 @@ private fun FeatureSettingsScreen(entry: FeatureEntry, onBack: () -> Unit) {
 
             if (entry == FeatureEntry.WAKE_LOCK && wakeLockObservations.isEmpty()) {
                 Text(
-                    "尚未观察到唤醒锁申请。启用功能后，打开目标应用并执行相关操作，这里只记录后续实际发生的申请；不会扫描或追踪系统当前持有的锁。",
+                    "没有唤醒锁申请记录。先在应用详情中添加该应用需要管理的标签规则；之后只记录这个应用实际发生的申请，不扫描其他应用，也不追踪系统当前持有的锁。",
                     modifier = Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1861,9 +1861,9 @@ private fun AppFeatureDetailScreen(
                 }
                 FeatureEntry.WAKE_LOCK -> {
                     val wakeRules = config.wakeLockRules[app.key].orEmpty()
-                    Text("实际申请过的唤醒锁（按标签和 flags 分别控制）")
+                    Text("按应用规则记录唤醒锁申请（按标签和 flags 分别控制）")
                     if (appWakeLocks.isEmpty()) {
-                        Text("该应用尚无申请记录。启用功能后执行相关操作即可发现标签。")
+                        Text("该应用尚无申请记录。先添加需要管理的标签规则，之后只记录该应用实际发生的申请。")
                     }
                     appWakeLocks.forEach { lock ->
                         val blocked = wakeRules.any { rule ->
