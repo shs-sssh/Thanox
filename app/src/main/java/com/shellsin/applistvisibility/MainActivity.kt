@@ -106,6 +106,8 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     var appFilter by remember { mutableStateOf(AppListFilter.THIRD_PARTY) }
     var showIsolationWarning by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<InstalledApp?>(null) }
+    var resolverScopeRequesting by remember { mutableStateOf(false) }
+    var resolverScopeMessage by remember { mutableStateOf("") }
     var batchSelectingCallers by remember { mutableStateOf(false) }
     var selectedCallerApps by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBatchTemplateDialog by remember { mutableStateOf(false) }
@@ -145,6 +147,34 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
     val availableUserIds = (snapshotStatus.userIds + apps.map { it.userId }).distinct().sorted().ifEmpty { listOf(0) }
     fun userSpaceLabel(userId: Int): String =
         snapshotStatus.userLabels[userId] ?: if (userId == 0) "主空间" else "用户 $userId"
+    fun requestResolverScopes() {
+        if (resolverScopeRequesting) return
+        val targets = buildList {
+            add("android")
+            @Suppress("DEPRECATION")
+            if (runCatching {
+                    context.packageManager.getPackageInfo("com.android.intentresolver", 0)
+                }.isSuccess
+            ) add("com.android.intentresolver")
+        }
+        resolverScopeRequesting = true
+        resolverScopeMessage = "正在请求 LSPosed 系统分享面板作用域…"
+        val results = linkedMapOf<String, String>()
+        targets.forEach { target ->
+            ThanoxRemoteConfig.requestScope(target) { approved, result ->
+                Handler(Looper.getMainLooper()).post {
+                    results[target] = if (approved) "已授权" else "未授权：$result"
+                    if (results.size == targets.size) {
+                        resolverScopeRequesting = false
+                        resolverScopeMessage = results.entries.joinToString("；") { (pkg, status) ->
+                            "$pkg：$status"
+                        } + "。新作用域需要重新加载对应进程后才生效。"
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun refreshInstalledApps() {
         runCatching {
             withContext(Dispatchers.IO) {
@@ -213,6 +243,29 @@ internal fun VisibilityScreen(onBack: (() -> Unit)? = null) {
                 style = MaterialTheme.typography.bodySmall
             )
             Text("应用快照：${apps.size} 个应用 · 累计过滤：${ConfigStore.filterCount(context)} 次", style = MaterialTheme.typography.bodySmall)
+            if (page == Page.APPS) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("分享面板隐藏", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "需要 Android / Intent Resolver 作用域；安装新版本后还需重新加载系统进程。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = ::requestResolverScopes,
+                        enabled = !resolverScopeRequesting
+                    ) { Text(if (resolverScopeRequesting) "请求中" else "授权系统作用域") }
+                }
+                if (resolverScopeMessage.isNotBlank()) {
+                    Text(
+                        resolverScopeMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
 
             TabRow(selectedTabIndex = page.ordinal) {
                 Page.entries.forEach { item ->
