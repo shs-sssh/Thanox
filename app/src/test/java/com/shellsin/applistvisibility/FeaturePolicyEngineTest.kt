@@ -141,6 +141,20 @@ class FeaturePolicyEngineTest {
         assertTrue(FeaturePolicyEngine.shouldRunScreenOffCleanup(
             disabled, appState, includeUnselected = true, allowWhenFeatureDisabled = true
         ))
+        val recentTask = appState.copy(hasRecentTask = true)
+        assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(
+            disabled,
+            recentTask,
+            includeUnselected = true,
+            allowWhenFeatureDisabled = true
+        ))
+        assertTrue(FeaturePolicyEngine.shouldRunScreenOffCleanup(
+            disabled,
+            recentTask,
+            includeUnselected = true,
+            allowWhenFeatureDisabled = true,
+            ignoreRecentTasks = true
+        ))
         assertFalse(FeaturePolicyEngine.shouldRunScreenOffCleanup(
             disabled.copy(backgroundRunningKeep = setOf(app.key)),
             appState,
