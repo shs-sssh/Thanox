@@ -1689,7 +1689,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         try {
                             val uid = Binder.getCallingUid()
                             val target = chain.args.firstOrNull { it is String } as? String
-                            val callers = packagesForUid(null, uid, context)
+                            val callers = packagesForUid(null, uid)
                             val cfg = currentConfig(context)
                             val targetUserId = chain.args.filterIsInstance<Int>().lastOrNull()
                                 ?: userIdFromUid(uid)
@@ -1738,7 +1738,7 @@ internal class SystemServerHook(private val module: XposedModule) {
                         if (cfg.forceMountData && changeId == APP_DATA_ISOLATION_CHANGE_ID &&
                             appInfo != null
                         ) {
-                            val callers = packagesForUid(null, appInfo.uid, context)
+                            val callers = packagesForUid(null, appInfo.uid)
                             if (callers.any { it in cfg.scope.keys } &&
                                 readSystemProperty(APP_DATA_ISOLATION_PROPERTY, true)
                             ) true else chain.proceed()
