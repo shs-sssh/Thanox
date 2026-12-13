@@ -2341,39 +2341,43 @@ internal class SystemServerHook(private val module: XposedModule) {
                 module.hook(method)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .intercept { chain ->
-                        val args = chain.args
-                        val intent = args.firstOrNull { it is Intent } as? Intent
-                        val firstBooleanIndex = method.parameterTypes.indices.firstOrNull {
-                            method.parameterTypes[it] == Boolean::class.javaPrimitiveType
-                        }
-                        val userIdIndex = if (firstBooleanIndex != null) {
-                            method.parameterTypes.indices.firstOrNull {
-                                it > firstBooleanIndex &&
+                        val blocked = runCatching {
+                            val args = chain.args
+                            val intent = args.firstOrNull { it is Intent } as? Intent
+                            val firstBooleanIndex = method.parameterTypes.indices.firstOrNull {
+                                method.parameterTypes[it] == Boolean::class.javaPrimitiveType
+                            }
+                            val userIdIndex = if (firstBooleanIndex != null) {
+                                method.parameterTypes.indices.firstOrNull {
+                                    it > firstBooleanIndex &&
+                                        method.parameterTypes[it] == Int::class.javaPrimitiveType
+                                }
+                            } else {
+                                method.parameterTypes.indices.lastOrNull {
                                     method.parameterTypes[it] == Int::class.javaPrimitiveType
+                                }
                             }
-                        } else {
-                            method.parameterTypes.indices.lastOrNull {
-                                method.parameterTypes[it] == Int::class.javaPrimitiveType
-                            }
-                        }
-                        val userId = userIdIndex?.let { args.getOrNull(it) as? Int }
-                        val resolvedComponent = intent?.component ?: if (intent != null && userId != null) {
-                            resolveServiceComponentAsUser(context, intent, userId)
-                        } else null
-                        val target = resolvedComponent?.packageName ?: intent?.getPackage()
-                        val cfg = currentFeatureConfig(context)
-                        val key = if (target.isNullOrBlank() || userId == null) "" else "$userId:$target"
-                        val serviceExcepted = !target.isNullOrBlank() && userId != null &&
-                            resolvedComponent != null && FeaturePolicyEngine.isStandbyServiceExcepted(
-                                cfg, PackageUser(target, userId), resolvedComponent.className
-                            )
-                        val selectedForStandby = !target.isNullOrBlank() &&
-                            (target in cfg.smartStandbyPackages || "$userId:$target" in cfg.smartStandbyPackages)
-                        if (cfg.smartStandbyEnabled && cfg.standbyBlockServiceRestart &&
-                            selectedForStandby && key.isNotBlank() && key in standbyBlockedPackages &&
-                            !serviceExcepted
-                        ) {
-                            log(Log.INFO, "Blocked background service restart: $key")
+                            val userId = userIdIndex?.let { args.getOrNull(it) as? Int }
+                            val resolvedComponent = intent?.component ?: if (intent != null && userId != null) {
+                                resolveServiceComponentAsUser(context, intent, userId)
+                            } else null
+                            val target = resolvedComponent?.packageName ?: intent?.getPackage()
+                            val cfg = currentFeatureConfig(context)
+                            val key = if (target.isNullOrBlank() || userId == null) "" else "$userId:$target"
+                            val serviceExcepted = !target.isNullOrBlank() && userId != null &&
+                                resolvedComponent != null && FeaturePolicyEngine.isStandbyServiceExcepted(
+                                    cfg, PackageUser(target, userId), resolvedComponent.className
+                                )
+                            val selectedForStandby = !target.isNullOrBlank() &&
+                                (target in cfg.smartStandbyPackages || "$userId:$target" in cfg.smartStandbyPackages)
+                            cfg.smartStandbyEnabled && cfg.standbyBlockServiceRestart &&
+                                selectedForStandby && key.isNotBlank() && key in standbyBlockedPackages &&
+                                !serviceExcepted
+                        }.onFailure {
+                            log(Log.WARN, "Smart-standby restart decision failed open: " + it)
+                        }.getOrDefault(false)
+                        if (blocked) {
+                            log(Log.INFO, "Blocked background service restart")
                             null
                         } else {
                             chain.proceed()
