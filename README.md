@@ -18,9 +18,9 @@ Independent LibXposed module for a selected set of Thanox system-management feat
 ## Architecture
 
 - Manager APK with per-app rules, global controls, identity profiles and logs.
-- LibXposed module entry for system_server, Android Resolver UI, and selected app processes.
+- LibXposed module entry for `system_server` and selected target-app processes; app-list visibility filtering is centralized in system_server.
 - Device-protected configuration store and restricted provider bridge.
-- Resolver filtering uses Android's original `mLaunchedFromUid` so the share sheet can apply the actual browser/file-manager caller's rule instead of treating the query as UID 1000.
+- Ordinary apps query installed-package information through PackageManager Binder services in system_server; the module therefore uses the `system` scope, not the separate `android` UI-process scope.
 - PackageManager query filters include Android 14's three-argument `ComputerEngine.getInstalledApplications(flags, userId, callingUid)` signature and intent-resolution query paths.
 - Country/carrier identity generation selects a coherent country, MCC/MNC, operator name, network identity, phone prefix, and SIM serial profile.
 - No Thanox private submodule, original Thanox backend service, or app-list-hiding feature is required.
@@ -53,8 +53,8 @@ Build success is not a substitute for device testing. In particular, test AppOps
 
 ## Hidden-app list deployment
 
-For full share-sheet filtering, enable the module for `system` and the Android UI process (`android`; on some builds also `com.android.intentresolver`). The Hidden Apps screen includes a request button for these LSPosed scopes. The package-list rules themselves continue to synchronize through the configuration provider without restarting.
+The app-list feature is scoped to `system` (the system_server virtual package in the modern LibXposed API). PackageManager queries from ordinary apps are handled by the system package manager; a separate `android` scope is not part of the base HMA-style filtering path. In modern LibXposed, `android` is a separate target for system UI processes such as Resolver/Chooser and must not be confused with the legacy Xposed package name used by older HMA code.
 
-An APK update does not hot-replace classes already loaded in `system_server` or the Android Resolver process. After installing a new module version or granting a new process scope, reload the affected process with an LSPosed soft reboot or a device reboot. The manager compares its APK version with the version reported by `system_server` and displays a stale-hook/reload warning when they differ.
+Package-list rules synchronize through the configuration provider and do not require a restart. Installing a new APK does not replace classes already loaded in `system_server`; reload the system_server process with an LSPosed soft reboot or a device reboot. The manager compares its APK version with the version reported by `system_server` and displays a stale-hook/reload warning when they differ.
 
 The identity editor's carrier randomizer generates the SIM and network country/operator fields as a linked preset rather than independent random strings.
